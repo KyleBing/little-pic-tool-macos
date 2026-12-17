@@ -29,3 +29,13 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     entitlements:
       path: PicSort/PicSort.entitlements
+# 共享 scheme，远程 tag 构建才能直接用 -scheme PicSort。
+schemes:
+  PicSort:
+    build:
+      targets:
+        PicSort: all
+    run:
+      config: Debug
+    archive:
+      config: Release
