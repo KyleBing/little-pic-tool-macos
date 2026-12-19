@@ -1,99 +1,121 @@
 import Foundation
 import AppKit
 import SwiftUI
+import Observation
 import UniformTypeIdentifiers
 
 @MainActor
-final class ImageSortStore: ObservableObject {
-    @Published var items: [ImageItem] = []
+@Observable
+final class ImageSortStore {
+    var items: [ImageItem] = [] {
+        didSet {
+            itemMap = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
+            rebuildDisplayedItems()
+        }
+    }
     /// Order of images not assigned to any staging group.
-    @Published var ungroupedIDs: [UUID] = []
-    @Published var groups: [StagingGroup] = []
+    var ungroupedIDs: [UUID] = [] {
+        didSet { rebuildDisplayedItems() }
+    }
+    var groups: [StagingGroup] = [] {
+        didSet { rebuildDisplayedItems() }
+    }
     /// `nil` means the ungrouped pool is active.
-    @Published var activeGroupID: UUID?
-    @Published var selectedIDs: Set<UUID> = []
-    @Published var focusedID: UUID?
-    @Published var folderURL: URL?
-    @Published var recentFolders: [URL] = []
-    @Published var viewMode: ViewMode = .list
-    @Published var fileSortKey: FileSortKey {
+    var activeGroupID: UUID? {
+        didSet { rebuildDisplayedItems() }
+    }
+    var selectedIDs: Set<UUID> = []
+    var focusedID: UUID?
+    var folderURL: URL?
+    var recentFolders: [URL] = []
+    var viewMode: ViewMode = .list
+    var fileSortKey: FileSortKey {
         didSet { UserDefaults.standard.set(fileSortKey.rawValue, forKey: "fileSortKey") }
     }
-    @Published var fileSortAscending: Bool {
+    var fileSortAscending: Bool {
         didSet { UserDefaults.standard.set(fileSortAscending, forKey: "fileSortAscending") }
     }
     /// Naming for the ungrouped pool.
-    @Published var renamePattern: RenamePattern = .padded
-    @Published var namePrefix: String = "img_"
-    @Published var startIndex: Int = 1
-    @Published var padWidth: Int = 3
-    @Published var thumbnailAspect: ThumbnailAspect {
+    var renamePattern: RenamePattern = .padded
+    var namePrefix: String = "img_"
+    var startIndex: Int = 1
+    var padWidth: Int = 3
+    var thumbnailAspect: ThumbnailAspect {
         didSet { UserDefaults.standard.set(thumbnailAspect.rawValue, forKey: "thumbnailAspect") }
     }
-    @Published var thumbnailFitMode: ThumbnailFitMode {
+    var thumbnailFitMode: ThumbnailFitMode {
         didSet { UserDefaults.standard.set(thumbnailFitMode.rawValue, forKey: "thumbnailFitMode") }
     }
-    @Published var thumbnailColumnsPerRow: Int {
+    var thumbnailColumnsPerRow: Int {
         didSet { UserDefaults.standard.set(thumbnailColumnsPerRow, forKey: "thumbnailColumnsPerRow") }
     }
     /// Slideshow advance interval in seconds (persisted).
-    @Published var slideshowInterval: Double {
+    var slideshowInterval: Double {
         didSet { UserDefaults.standard.set(slideshowInterval, forKey: "slideshowInterval") }
     }
-    @Published var appMode: AppMode {
-        didSet { UserDefaults.standard.set(appMode.rawValue, forKey: "appMode") }
+    var appMode: AppMode {
+        didSet {
+            UserDefaults.standard.set(appMode.rawValue, forKey: "appMode")
+            let sort = appMode == .sort
+            if isSortMode != sort {
+                isSortMode = sort
+            }
+        }
     }
-    @Published var convertFormat: ConvertOutputFormat {
+    var convertFormat: ConvertOutputFormat {
         didSet { UserDefaults.standard.set(convertFormat.rawValue, forKey: "convertFormat") }
     }
-    @Published var convertQuality: Double {
+    var convertQuality: Double {
         didSet { UserDefaults.standard.set(convertQuality, forKey: "convertQuality") }
     }
-    @Published var convertResizeMode: ConvertResizeMode {
+    var convertResizeMode: ConvertResizeMode {
         didSet { UserDefaults.standard.set(convertResizeMode.rawValue, forKey: "convertResizeMode") }
     }
-    @Published var convertResizePercent: Int {
+    var convertResizePercent: Int {
         didSet { UserDefaults.standard.set(convertResizePercent, forKey: "convertResizePercent") }
     }
-    @Published var convertMaxWidth: Int {
+    var convertMaxWidth: Int {
         didSet { UserDefaults.standard.set(convertMaxWidth, forKey: "convertMaxWidth") }
     }
-    @Published var convertMaxHeight: Int {
+    var convertMaxHeight: Int {
         didSet { UserDefaults.standard.set(convertMaxHeight, forKey: "convertMaxHeight") }
     }
-    @Published var convertCropTop: Int {
+    var convertCropTop: Int {
         didSet { UserDefaults.standard.set(convertCropTop, forKey: "convertCropTop") }
     }
-    @Published var convertCropRight: Int {
+    var convertCropRight: Int {
         didSet { UserDefaults.standard.set(convertCropRight, forKey: "convertCropRight") }
     }
-    @Published var convertCropBottom: Int {
+    var convertCropBottom: Int {
         didSet { UserDefaults.standard.set(convertCropBottom, forKey: "convertCropBottom") }
     }
-    @Published var convertCropLeft: Int {
+    var convertCropLeft: Int {
         didSet { UserDefaults.standard.set(convertCropLeft, forKey: "convertCropLeft") }
     }
-    @Published var convertCropPerSide: Bool {
+    var convertCropPerSide: Bool {
         didSet { UserDefaults.standard.set(convertCropPerSide, forKey: "convertCropPerSide") }
     }
-    @Published var convertDestination: ConvertOutputDestination {
+    var edgeCropOutputMode: EdgeCropOutputMode {
+        didSet { UserDefaults.standard.set(edgeCropOutputMode.rawValue, forKey: "edgeCropOutputMode") }
+    }
+    var convertDestination: ConvertOutputDestination {
         didSet { UserDefaults.standard.set(convertDestination.rawValue, forKey: "convertDestination") }
     }
-    @Published var convertCustomFolderURL: URL?
-    @Published var isConverting: Bool = false
-    @Published var convertProgress: (done: Int, total: Int) = (0, 0)
-    @Published var isDirty: Bool = false
-    @Published var lastMessage: String?
-    @Published var showRenameConfirm: Bool = false
-    @Published var showDeleteConfirm: Bool = false
-    @Published var showConvertConfirm: Bool = false
-    @Published var showConvertResult: Bool = false
-    @Published var lastConvertResult: ConvertJobResult?
-    @Published var lastJobKind: BatchJobKind = .convert
-    @Published var showDeleteConvertedSourcesConfirm: Bool = false
-    @Published var showCropConfirm: Bool = false
-    @Published var pendingConvertScope: ConvertScope = .selection
-    @Published var pendingConvertSourceBytes: Int64 = 0
+    var convertCustomFolderURL: URL?
+    var isConverting: Bool = false
+    var convertProgress: (done: Int, total: Int) = (0, 0)
+    var isDirty: Bool = false
+    var lastMessage: String?
+    var showRenameConfirm: Bool = false
+    var showConvertConfirm: Bool = false
+    var showConvertResult: Bool = false
+    var lastConvertResult: ConvertJobResult?
+    var lastJobKind: BatchJobKind = .convert
+    var lastJobReplacedOriginals: Bool = false
+    var showDeleteConvertedSourcesConfirm: Bool = false
+    var showCropConfirm: Bool = false
+    var pendingConvertScope: ConvertScope = .selection
+    var pendingConvertSourceBytes: Int64 = 0
 
     enum BatchJobKind {
         case convert
@@ -113,12 +135,22 @@ final class ImageSortStore: ObservableObject {
             }
         }
     }
-    @Published var pendingPlan: [RenamePlanItem] = []
-    @Published private(set) var plannedNames: [UUID: String] = [:]
-    @Published private(set) var projectFileExists: Bool = false
+    enum RenameScope: Equatable {
+        case all
+        case selection
+        case group(UUID)
+    }
+
+    var pendingPlan: [RenamePlanItem] = []
+    private(set) var pendingRenameScope: RenameScope = .all
+    private(set) var pendingRenameGroupName: String?
+    private(set) var pendingRenameGroupLabels: [UUID: String] = [:]
+    private(set) var pendingRenameTotalCount: Int = 0
+    private(set) var plannedNames: [UUID: String] = [:]
+    private(set) var projectFileExists: Bool = false
     /// Inline single-file rename (basename only, extension kept).
-    @Published var inlineRenameID: UUID?
-    @Published var inlineRenameText: String = ""
+    var inlineRenameID: UUID?
+    var inlineRenameText: String = ""
 
     private var initialOrderIDs: [UUID] = []
     private var anchorID: UUID?
@@ -169,12 +201,15 @@ final class ImageSortStore: ObservableObject {
         } else {
             fileSortAscending = true
         }
+        let initialMode: AppMode
         if let raw = defaults.string(forKey: "appMode"),
            let mode = AppMode(rawValue: raw) {
-            appMode = mode
+            initialMode = mode
         } else {
-            appMode = .sort
+            initialMode = .sort
         }
+        appMode = initialMode
+        isSortMode = initialMode == .sort
         if let raw = defaults.string(forKey: "convertFormat"),
            let format = ConvertOutputFormat(rawValue: raw) {
             convertFormat = format
@@ -202,6 +237,12 @@ final class ImageSortStore: ObservableObject {
         } else {
             convertCropPerSide = false
         }
+        if let raw = defaults.string(forKey: "edgeCropOutputMode"),
+           let mode = EdgeCropOutputMode(rawValue: raw) {
+            edgeCropOutputMode = mode
+        } else {
+            edgeCropOutputMode = .replaceOriginal
+        }
         if let raw = defaults.string(forKey: "convertDestination"),
            let dest = ConvertOutputDestination(rawValue: raw) {
             convertDestination = dest
@@ -216,8 +257,22 @@ final class ImageSortStore: ObservableObject {
 
     // MARK: - Derived
 
-    var itemMap: [UUID: ImageItem] {
-        Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
+    private(set) var isSortMode: Bool = true
+    private(set) var canUndoDelete: Bool = false
+    @ObservationIgnored weak var undoManager: UndoManager?
+    @ObservationIgnored private var deleteUndoStack: [DeletedBatch] = []
+    private static let maxDeleteUndoCount = 50
+    private(set) var itemMap: [UUID: ImageItem] = [:]
+    /// Items currently shown / sortable (active group or ungrouped). Cached to avoid
+    /// rebuilding on unrelated `@Published` updates (e.g. `appMode`, `selectedIDs`, `viewMode`).
+    private(set) var displayedItems: [ImageItem] = []
+
+    private func rebuildDisplayedItems() {
+        if let group = activeGroup {
+            displayedItems = group.itemIDs.compactMap { itemMap[$0] }
+        } else {
+            displayedItems = ungroupedIDs.compactMap { itemMap[$0] }
+        }
     }
 
     var activeGroup: StagingGroup? {
@@ -228,15 +283,6 @@ final class ImageSortStore: ObservableObject {
     var activeGroupIndex: Int? {
         guard let activeGroupID else { return nil }
         return groups.firstIndex { $0.id == activeGroupID }
-    }
-
-    /// Items currently shown / sortable (active group or ungrouped).
-    var displayedItems: [ImageItem] {
-        let map = itemMap
-        if let group = activeGroup {
-            return group.itemIDs.compactMap { map[$0] }
-        }
-        return ungroupedIDs.compactMap { map[$0] }
     }
 
     var canExecute: Bool {
@@ -411,6 +457,7 @@ final class ImageSortStore: ObservableObject {
         do {
             let loaded = try ImageLoader.loadImages(from: url)
             ThumbnailCache.shared.clear()
+            clearDeleteHistory()
             folderURL = url
             rememberFolder(url)
             items = loaded
@@ -425,7 +472,7 @@ final class ImageSortStore: ObservableObject {
             isDirty = false
             projectFileExists = GroupPersistence.exists(in: url)
             refreshPlannedNames()
-            ThumbnailCache.shared.prewarm(urls: loaded.map(\.url), maxPixelSize: 96)
+            ThumbnailCache.shared.prewarm(urls: loaded.map(\.url), maxPixelSize: 320)
             if loaded.isEmpty {
                 lastMessage = "该文件夹没有找到支持的图片"
             } else if projectFileExists {
@@ -448,6 +495,7 @@ final class ImageSortStore: ObservableObject {
             let snapshot = makeFilenameSnapshot()
             let loaded = try ImageLoader.loadImages(from: folder)
             ThumbnailCache.shared.clear()
+            clearDeleteHistory()
             items = loaded
             initialOrderIDs = loaded.map(\.id)
             applyFilenameSnapshot(snapshot, nameMap: [:])
@@ -456,7 +504,7 @@ final class ImageSortStore: ObservableObject {
             focusedID = displayedItems.first?.id
             anchorID = nil
             markDirty()
-            ThumbnailCache.shared.prewarm(urls: loaded.map(\.url), maxPixelSize: 96)
+            ThumbnailCache.shared.prewarm(urls: loaded.map(\.url), maxPixelSize: 320)
             lastMessage = "已刷新 · \(loaded.count) 张图片"
         } catch {
             lastMessage = "刷新失败：\(error.localizedDescription)"
@@ -694,7 +742,11 @@ final class ImageSortStore: ObservableObject {
     }
 
     /// Rematch groups after reload. `nameMap` maps old filename → new filename (identity if absent).
-    private func applyFilenameSnapshot(_ snapshot: FilenameSnapshot, nameMap: [String: String], resetGroupPrefixes: Bool = false) {
+    private func applyFilenameSnapshot(
+        _ snapshot: FilenameSnapshot,
+        nameMap: [String: String],
+        resetGroupPrefixesFor resetGroupIDs: Set<UUID> = []
+    ) {
         let byName = Dictionary(uniqueKeysWithValues: items.map { ($0.displayName, $0) })
         let resolve: ([String]) -> [UUID] = { names in
             names.compactMap { old in
@@ -709,7 +761,7 @@ final class ImageSortStore: ObservableObject {
         padWidth = snapshot.ungroupedNaming.padWidth
 
         groups = snapshot.groups.map { saved in
-            let prefix = resetGroupPrefixes
+            let prefix = resetGroupIDs.contains(saved.id)
                 ? Self.defaultPrefix(forGroupName: saved.name)
                 : saved.naming.namePrefix
             return StagingGroup(
@@ -753,6 +805,16 @@ final class ImageSortStore: ObservableObject {
         activeGroupID = group.id
         markDirty()
         lastMessage = "已创建「\(group.name)」"
+        return group
+    }
+
+    @discardableResult
+    func createGroupWithSelection() -> StagingGroup {
+        let ordered = displayedItems.map(\.id).filter { selectedIDs.contains($0) }
+        let group = createGroup()
+        if !ordered.isEmpty {
+            addIDs(ordered, toGroup: group.id)
+        }
         return group
     }
 
@@ -920,33 +982,108 @@ final class ImageSortStore: ObservableObject {
 
     // MARK: - Delete
 
+    private struct DeletedEntry {
+        let item: ImageItem
+        let trashedURL: URL?
+        let itemsIndex: Int
+        let ungroupedIndex: Int?
+        let groupLocation: (groupID: UUID, index: Int)?
+        let initialOrderIndex: Int?
+    }
+
+    private struct DeletedBatch {
+        let id = UUID()
+        let entries: [DeletedEntry]
+        let previousFocusedID: UUID?
+        let previousActiveGroupID: UUID?
+    }
+
     var canDeleteSelection: Bool {
-        !selectedIDs.isEmpty
+        !selectedIDs.isEmpty && inlineRenameID == nil
     }
 
-    func prepareDeleteSelection() {
-        guard canDeleteSelection else { return }
-        showDeleteConfirm = true
-    }
-
-    /// Moves selected files to Trash and removes them from the session.
+    /// Moves selected files directly to Trash without confirmation, supporting undo.
     func deleteSelection() {
         let ids = Array(selectedIDs)
-        guard !ids.isEmpty else { return }
+        guard !ids.isEmpty, inlineRenameID == nil else { return }
+        deleteItems(ids: ids)
+    }
+
+    private func deleteItems(ids: [UUID]) {
+        let idSet = Set(ids)
+        guard !idSet.isEmpty else { return }
+
+        let oldDisplayed = displayedItems
+        let oldFocusedID = focusedID
+        let oldActiveGroupID = activeGroupID
+
+        // Capture next focus candidate before mutating pools.
+        let nextFocusID: UUID? = {
+            if let oldFocusedID, idSet.contains(oldFocusedID),
+               let idx = oldDisplayed.firstIndex(where: { $0.id == oldFocusedID }) {
+                if let after = oldDisplayed[(idx + 1)...].first(where: { !idSet.contains($0.id) }) {
+                    return after.id
+                }
+                if let before = oldDisplayed[..<idx].last(where: { !idSet.contains($0.id) }) {
+                    return before.id
+                }
+                return nil
+            }
+            return oldFocusedID
+        }()
+
+        // Pre-index current positions so undo restores exact order across pools.
+        var itemsIndexByID: [UUID: Int] = [:]
+        itemsIndexByID.reserveCapacity(items.count)
+        for (idx, item) in items.enumerated() { itemsIndexByID[item.id] = idx }
+
+        var ungroupedIndexByID: [UUID: Int] = [:]
+        for (idx, id) in ungroupedIDs.enumerated() where idSet.contains(id) {
+            ungroupedIndexByID[id] = idx
+        }
+
+        var groupLocationByID: [UUID: (groupID: UUID, index: Int)] = [:]
+        for group in groups {
+            for (idx, id) in group.itemIDs.enumerated() where idSet.contains(id) {
+                groupLocationByID[id] = (group.id, idx)
+            }
+        }
+
+        var initialIndexByID: [UUID: Int] = [:]
+        for (idx, id) in initialOrderIDs.enumerated() where idSet.contains(id) {
+            initialIndexByID[id] = idx
+        }
+
         let map = itemMap
-        let targets = ids.compactMap { map[$0] }
+        let targets = idSet.compactMap { map[$0] }
         guard !targets.isEmpty else { return }
 
         var successIDs = Set<UUID>()
+        var deletedEntries: [DeletedEntry] = []
         var failCount = 0
         for item in targets {
             do {
                 var resulting: NSURL?
                 try FileManager.default.trashItem(at: item.url, resultingItemURL: &resulting)
                 successIDs.insert(item.id)
+                deletedEntries.append(
+                    DeletedEntry(
+                        item: item,
+                        trashedURL: resulting as URL?,
+                        itemsIndex: itemsIndexByID[item.id] ?? items.count,
+                        ungroupedIndex: ungroupedIndexByID[item.id],
+                        groupLocation: groupLocationByID[item.id],
+                        initialOrderIndex: initialIndexByID[item.id]
+                    )
+                )
             } catch {
                 failCount += 1
             }
+        }
+
+        guard !successIDs.isEmpty else {
+            lastMessage = "移到废纸篓失败（\(failCount) 个）"
+            return
         }
 
         items.removeAll { successIDs.contains($0.id) }
@@ -958,16 +1095,172 @@ final class ImageSortStore: ObservableObject {
         }
         initialOrderIDs.removeAll { successIDs.contains($0) }
         selectedIDs.subtract(successIDs)
-        if let focusedID, successIDs.contains(focusedID) {
-            self.focusedID = displayedItems.first?.id
+        if let oldFocusedID, successIDs.contains(oldFocusedID) {
+            let resolved = nextFocusID.flatMap { id in displayedItems.contains(where: { $0.id == id }) ? id : nil }
+                ?? displayedItems.first?.id
+            focusedID = resolved
+            if let resolved, selectedIDs.isEmpty {
+                selectedIDs = [resolved]
+                anchorID = resolved
+            }
         }
-        showDeleteConfirm = false
+
+        let batch = DeletedBatch(
+            entries: deletedEntries,
+            previousFocusedID: oldFocusedID,
+            previousActiveGroupID: oldActiveGroupID
+        )
+        deleteUndoStack.append(batch)
+        if deleteUndoStack.count > Self.maxDeleteUndoCount {
+            deleteUndoStack.removeFirst(deleteUndoStack.count - Self.maxDeleteUndoCount)
+        }
+        updateCanUndoDelete()
+
+        let batchID = batch.id
+        let manager = undoManager ?? NSApp.keyWindow?.undoManager
+        manager?.registerUndo(withTarget: self) { target in
+            MainActor.assumeIsolated {
+                target.undoDelete(batchID: batchID)
+            }
+        }
+        manager?.setActionName("移到废纸篓")
+
         markDirty()
 
         if failCount == 0 {
             lastMessage = "已将 \(successIDs.count) 个文件移到废纸篓"
         } else {
             lastMessage = "已删除 \(successIDs.count) 个，失败 \(failCount) 个"
+        }
+    }
+
+    func undoLastDelete() {
+        guard let last = deleteUndoStack.last else { return }
+        undoDelete(batchID: last.id)
+        if deleteUndoStack.isEmpty {
+            undoManager?.removeAllActions(withTarget: self)
+            if let keyUM = NSApp.keyWindow?.undoManager, keyUM !== undoManager {
+                keyUM.removeAllActions(withTarget: self)
+            }
+        }
+    }
+
+    private func undoDelete(batchID: UUID) {
+        guard let stackIndex = deleteUndoStack.firstIndex(where: { $0.id == batchID }) else { return }
+        let batch = deleteUndoStack.remove(at: stackIndex)
+        updateCanUndoDelete()
+
+        let fm = FileManager.default
+        var restored: [DeletedEntry] = []
+        var failCount = 0
+
+        for entry in batch.entries {
+            guard let trashedURL = entry.trashedURL,
+                  fm.fileExists(atPath: trashedURL.path),
+                  !fm.fileExists(atPath: entry.item.url.path) else {
+                failCount += 1
+                continue
+            }
+            do {
+                try fm.moveItem(at: trashedURL, to: entry.item.url)
+                restored.append(entry)
+            } catch {
+                failCount += 1
+            }
+        }
+
+        guard !restored.isEmpty else {
+            lastMessage = "撤销失败：废纸篓中的文件已不存在或原位置已有同名文件"
+            return
+        }
+
+        var updatedItems = items
+        for entry in restored.sorted(by: { $0.itemsIndex < $1.itemsIndex }) {
+            let idx = min(max(entry.itemsIndex, 0), updatedItems.count)
+            updatedItems.insert(entry.item, at: idx)
+        }
+        items = updatedItems
+
+        var updatedInitial = initialOrderIDs
+        for entry in restored.compactMap({ e in e.initialOrderIndex.map { (e, $0) } }).sorted(by: { $0.1 < $1.1 }) {
+            let idx = min(max(entry.1, 0), updatedInitial.count)
+            updatedInitial.insert(entry.0.item.id, at: idx)
+        }
+        initialOrderIDs = updatedInitial
+
+        var updatedUngrouped = ungroupedIDs
+        for entry in restored.compactMap({ e in e.ungroupedIndex.map { (e, $0) } }).sorted(by: { $0.1 < $1.1 }) {
+            let idx = min(max(entry.1, 0), updatedUngrouped.count)
+            updatedUngrouped.insert(entry.0.item.id, at: idx)
+        }
+
+        var updatedGroups = groups
+        var fallbackToUngrouped: [UUID] = []
+        let groupEntries = restored.compactMap { e in e.groupLocation.map { (e, $0.groupID, $0.index) } }
+            .sorted(by: { $0.2 < $1.2 })
+        for (entry, groupID, savedIdx) in groupEntries {
+            if let gIdx = updatedGroups.firstIndex(where: { $0.id == groupID }) {
+                let idx = min(max(savedIdx, 0), updatedGroups[gIdx].itemIDs.count)
+                updatedGroups[gIdx].itemIDs.insert(entry.item.id, at: idx)
+            } else {
+                fallbackToUngrouped.append(entry.item.id)
+            }
+        }
+        updatedUngrouped.append(contentsOf: fallbackToUngrouped)
+        ungroupedIDs = updatedUngrouped
+        groups = updatedGroups
+
+        if let prevGroupID = batch.previousActiveGroupID {
+            if groups.contains(where: { $0.id == prevGroupID }) {
+                activeGroupID = prevGroupID
+            } else {
+                activeGroupID = nil
+            }
+        } else {
+            activeGroupID = nil
+        }
+
+        let restoredIDs = restored.map { $0.item.id }
+        let restoredSet = Set(restoredIDs)
+        selectedIDs = restoredSet
+        if let prevFocused = batch.previousFocusedID, restoredSet.contains(prevFocused) {
+            focusedID = prevFocused
+        } else {
+            focusedID = restoredIDs.first
+        }
+        anchorID = focusedID
+
+        let manager = undoManager ?? NSApp.keyWindow?.undoManager
+        if let manager, manager.isUndoing {
+            manager.registerUndo(withTarget: self) { target in
+                MainActor.assumeIsolated {
+                    target.deleteItems(ids: restoredIDs)
+                }
+            }
+            manager.setActionName("移到废纸篓")
+        }
+
+        markDirty()
+        if failCount == 0 {
+            lastMessage = "已撤销，恢复 \(restored.count) 个文件"
+        } else {
+            lastMessage = "已恢复 \(restored.count) 个文件，\(failCount) 个无法恢复"
+        }
+    }
+
+    private func updateCanUndoDelete() {
+        let value = !deleteUndoStack.isEmpty
+        if canUndoDelete != value {
+            canUndoDelete = value
+        }
+    }
+
+    private func clearDeleteHistory() {
+        deleteUndoStack.removeAll()
+        updateCanUndoDelete()
+        undoManager?.removeAllActions(withTarget: self)
+        if let keyUM = NSApp.keyWindow?.undoManager, keyUM !== undoManager {
+            keyUM.removeAllActions(withTarget: self)
         }
     }
 
@@ -1283,6 +1576,7 @@ final class ImageSortStore: ObservableObject {
             switch result {
             case .success(let job):
                 lastJobKind = .convert
+                lastJobReplacedOriginals = false
                 lastConvertResult = job
                 var parts: [String] = []
                 if job.converted > 0 { parts.append("成功 \(job.converted)") }
@@ -1359,10 +1653,94 @@ final class ImageSortStore: ObservableObject {
         showCropConfirm = true
     }
 
+    /// Crop a single image directly from the preview without resetting folder selection or groups.
+    func cropSingleImage(
+        _ item: ImageItem,
+        normalizedRect: CGRect,
+        outputMode: EdgeCropOutputMode
+    ) async throws -> ImageConvertService.SingleCropResult {
+        let result = try await Task.detached(priority: .userInitiated) {
+            try ImageConvertService.cropSingleImage(
+                item: item,
+                normalizedRect: normalizedRect,
+                outputMode: outputMode
+            )
+        }.value
+
+        let destURL = result.record.destinationURL
+        let values = try? destURL.resourceValues(forKeys: [.fileSizeKey, .creationDateKey, .contentModificationDateKey])
+        let newSize = values?.fileSize.map(Int64.init) ?? result.record.afterBytes
+        let newModDate = values?.contentModificationDate ?? Date()
+
+        switch outputMode {
+        case .replaceOriginal:
+            ThumbnailCache.shared.invalidate(url: item.url)
+            if destURL.standardizedFileURL != item.url.standardizedFileURL {
+                ThumbnailCache.shared.invalidate(url: destURL)
+            }
+            if let idx = items.firstIndex(where: { $0.id == item.id }) {
+                items[idx] = item.withFileURL(
+                    destURL,
+                    fileSize: newSize,
+                    modificationDate: newModDate,
+                    contentRevision: item.contentRevision + 1
+                )
+                refreshPlannedNames()
+            }
+            if result.convertedToPNGFallback {
+                lastMessage = "已裁切并保存为 \(destURL.lastPathComponent)（原格式不支持直接写入，原图已移到废纸篓）"
+            } else {
+                lastMessage = "已裁切 \(destURL.lastPathComponent)（\(result.outputWidth)×\(result.outputHeight)）"
+            }
+
+        case .createNew:
+            ThumbnailCache.shared.invalidate(url: destURL)
+            let newItem = ImageItem(
+                url: destURL,
+                fileSize: newSize,
+                creationDate: values?.creationDate ?? Date(),
+                modificationDate: newModDate
+            )
+            if let idx = items.firstIndex(where: { $0.id == item.id }) {
+                items.insert(newItem, at: idx + 1)
+            } else {
+                items.append(newItem)
+            }
+            if let initIdx = initialOrderIDs.firstIndex(of: item.id) {
+                initialOrderIDs.insert(newItem.id, at: initIdx + 1)
+            } else {
+                initialOrderIDs.append(newItem.id)
+            }
+            if let gIdx = groups.firstIndex(where: { $0.itemIDs.contains(item.id) }) {
+                var group = groups[gIdx]
+                if let pos = group.itemIDs.firstIndex(of: item.id) {
+                    group.itemIDs.insert(newItem.id, at: pos + 1)
+                } else {
+                    group.itemIDs.append(newItem.id)
+                }
+                groups[gIdx] = group
+            } else if let pos = ungroupedIDs.firstIndex(of: item.id) {
+                ungroupedIDs.insert(newItem.id, at: pos + 1)
+            } else {
+                ungroupedIDs.append(newItem.id)
+            }
+            selectSingle(newItem.id)
+            refreshPlannedNames()
+            if result.convertedToPNGFallback {
+                lastMessage = "已另存副本 \(destURL.lastPathComponent)（原格式不支持直接写入，已转为 PNG）"
+            } else {
+                lastMessage = "已另存副本 \(destURL.lastPathComponent)（\(result.outputWidth)×\(result.outputHeight)）"
+            }
+        }
+
+        return result
+    }
+
     func executeEdgeCrop() {
         guard let folder = folderURL else { return }
         let targets = convertTargetItems
         let insets = edgeCropInsets
+        let outputMode = edgeCropOutputMode
         guard !targets.isEmpty, !insets.isEmpty else {
             lastMessage = edgeCropInsets.isEmpty ? "请先设置要裁切的边缘像素" : "没有可裁切的图片"
             return
@@ -1387,10 +1765,11 @@ final class ImageSortStore: ObservableObject {
 
             let result: Result<ConvertJobResult, Error> = await Task.detached(priority: .userInitiated) {
                 do {
-                    let job = try ImageConvertService.cropEdgesInPlace(
+                    let job = try ImageConvertService.cropEdges(
                         items: targets,
                         folderURL: folder,
-                        insets: insets
+                        insets: insets,
+                        outputMode: outputMode
                     ) { done, total in
                         progressBox.update(done: done, total: total)
                     }
@@ -1410,6 +1789,7 @@ final class ImageSortStore: ObservableObject {
             switch result {
             case .success(let job):
                 lastJobKind = .edgeCrop
+                lastJobReplacedOriginals = (outputMode == .replaceOriginal)
                 lastConvertResult = job
                 var parts: [String] = []
                 if job.converted > 0 { parts.append("成功 \(job.converted)") }
@@ -1417,7 +1797,8 @@ final class ImageSortStore: ObservableObject {
                 if job.converted > 0 {
                     parts.append(ByteFormat.signedDelta(-job.savedBytes))
                 }
-                lastMessage = parts.isEmpty ? "无文件被裁切" : "裁切完成并已替换原图：\(parts.joined(separator: " · "))"
+                let prefix = outputMode == .replaceOriginal ? "裁切完成并已替换原图" : "裁切完成，已生成新文件"
+                lastMessage = parts.isEmpty ? "无文件被裁切" : "\(prefix)：\(parts.joined(separator: " · "))"
                 if let firstError = job.errors.first, job.failed > 0 {
                     lastMessage = (lastMessage ?? "") + " · \(firstError)"
                 }
@@ -1432,10 +1813,9 @@ final class ImageSortStore: ObservableObject {
     }
 
     var canDeleteConvertedSources: Bool {
-        // In-place crop already replaced originals — nothing to delete.
-        guard lastJobKind != .edgeCrop else { return false }
+        guard !lastJobReplacedOriginals else { return false }
         guard let result = lastConvertResult else { return false }
-        return !result.records.isEmpty
+        return result.records.contains { $0.sourceURL != $0.destinationURL }
     }
 
     func prepareDeleteConvertedSources() {
@@ -1580,40 +1960,170 @@ final class ImageSortStore: ObservableObject {
         }
     }
 
-    func prepareExecute() {
-        pendingPlan = buildFullPlan().filter { $0.fromName != $0.toName }
-        guard !pendingPlan.isEmpty else {
-            lastMessage = "当前顺序与命名规则无需改动"
+    func prepareExecute(scope: RenameScope = .all) {
+        let plan: [RenamePlanItem]
+        var groupLabels: [UUID: String] = [:]
+        var resolvedGroupName: String?
+
+        switch scope {
+        case .all:
+            let map = itemMap
+            var full: [RenamePlanItem] = []
+            for group in groups {
+                let groupItems = group.itemIDs.compactMap { map[$0] }
+                let built = RenameService.buildPlan(
+                    items: groupItems,
+                    pattern: group.renamePattern,
+                    prefix: group.namePrefix,
+                    startIndex: group.startIndex,
+                    padWidth: group.padWidth
+                )
+                for row in built { groupLabels[row.id] = group.name }
+                full += built
+            }
+            let ungrouped = ungroupedIDs.compactMap { map[$0] }
+            let builtUngrouped = RenameService.buildPlan(
+                items: ungrouped,
+                pattern: renamePattern,
+                prefix: namePrefix,
+                startIndex: startIndex,
+                padWidth: padWidth
+            )
+            for row in builtUngrouped { groupLabels[row.id] = "未分组" }
+            full += builtUngrouped
+            plan = full
+
+        case .selection:
+            let selected = displayedItems.filter { selectedIDs.contains($0.id) }
+            guard !selected.isEmpty else {
+                lastMessage = "请先选择要重命名的条目"
+                return
+            }
+            let label = activeGroup?.name ?? "未分组"
+            resolvedGroupName = activeGroup?.name
+            plan = RenameService.buildPlan(
+                items: selected,
+                pattern: activeRenamePattern,
+                prefix: activeNamePrefix,
+                startIndex: activeStartIndex,
+                padWidth: activePadWidth
+            )
+            for row in plan { groupLabels[row.id] = label }
+
+        case .group(let groupID):
+            guard let group = groups.first(where: { $0.id == groupID }) else {
+                lastMessage = "未找到指定分组"
+                return
+            }
+            let map = itemMap
+            let groupItems = group.itemIDs.compactMap { map[$0] }
+            guard !groupItems.isEmpty else {
+                lastMessage = "「\(group.name)」中没有可重命名的图片"
+                return
+            }
+            resolvedGroupName = group.name
+            plan = RenameService.buildPlan(
+                items: groupItems,
+                pattern: group.renamePattern,
+                prefix: group.namePrefix,
+                startIndex: group.startIndex,
+                padWidth: group.padWidth
+            )
+            for row in plan { groupLabels[row.id] = group.name }
+        }
+
+        let changed = plan.filter { $0.fromName != $0.toName }
+        guard !changed.isEmpty else {
+            switch scope {
+            case .all:
+                lastMessage = "当前顺序与命名规则无需改动"
+            case .selection:
+                lastMessage = "选中条目与当前命名规则无需改动"
+            case .group:
+                lastMessage = "「\(resolvedGroupName ?? "该分组")」与当前命名规则无需改动"
+            }
             return
         }
+        do {
+            try RenameService.validate(plan: changed)
+        } catch {
+            lastMessage = "无法重命名：\(error.localizedDescription)"
+            return
+        }
+        pendingPlan = changed
+        pendingRenameScope = scope
+        pendingRenameGroupName = resolvedGroupName
+        pendingRenameGroupLabels = groupLabels
+        pendingRenameTotalCount = plan.count
         showRenameConfirm = true
+    }
+
+    func cancelPendingRename() {
+        pendingPlan = []
+        pendingRenameScope = .all
+        pendingRenameGroupName = nil
+        pendingRenameGroupLabels = [:]
+        pendingRenameTotalCount = 0
+        showRenameConfirm = false
     }
 
     func executeRename() {
         guard let folder = folderURL else { return }
-        let plan = buildFullPlan()
+        let scope: RenameScope = pendingPlan.isEmpty ? .all : pendingRenameScope
+        let groupName = pendingRenameGroupName
+        let plan = pendingPlan.isEmpty ? buildFullPlan() : pendingPlan
         let snapshot = makeFilenameSnapshot()
         let nameMap = Dictionary(uniqueKeysWithValues: plan.map { ($0.fromName, $0.toName) })
         let changedCount = plan.filter { $0.fromName != $0.toName }.count
 
+        let resetIDs: Set<UUID>
+        switch scope {
+        case .all:
+            resetIDs = Set(groups.map(\.id))
+        case .group(let id):
+            resetIDs = [id]
+        case .selection:
+            resetIDs = []
+        }
+
         do {
             try RenameService.execute(plan: plan)
             ThumbnailCache.shared.clear()
+            clearDeleteHistory()
             let loaded = try ImageLoader.loadImages(from: folder)
             items = loaded
             initialOrderIDs = loaded.map(\.id)
-            // Rematch groups with new filenames; reset each group's prefix to `组名-`.
-            applyFilenameSnapshot(snapshot, nameMap: nameMap, resetGroupPrefixes: true)
-            selectedIDs = []
-            focusedID = displayedItems.first?.id
-            anchorID = nil
+            applyFilenameSnapshot(snapshot, nameMap: nameMap, resetGroupPrefixesFor: resetIDs)
+            switch scope {
+            case .selection:
+                let renamedNames = Set(plan.map(\.toName))
+                let restoredIDs = displayedItems.filter { renamedNames.contains($0.displayName) }.map(\.id)
+                selectedIDs = Set(restoredIDs)
+                focusedID = restoredIDs.first ?? displayedItems.first?.id
+                anchorID = focusedID
+            case .group, .all:
+                selectedIDs = []
+                focusedID = displayedItems.first?.id
+                anchorID = nil
+                if scope == .all {
+                    isDirty = false
+                }
+            }
             refreshPlannedNames()
-            try GroupPersistence.save(makeProjectFile(), to: folder)
-            projectFileExists = true
-            isDirty = false
-            ThumbnailCache.shared.prewarm(urls: loaded.map(\.url), maxPixelSize: 96)
-            lastMessage = "已重命名 \(changedCount) 个文件，分组已按新文件名回填并保存"
-            showRenameConfirm = false
+            if projectFileExists || !groups.isEmpty || scope == .all {
+                try GroupPersistence.save(makeProjectFile(), to: folder)
+                projectFileExists = true
+            }
+            ThumbnailCache.shared.prewarm(urls: loaded.map(\.url), maxPixelSize: 320)
+            switch scope {
+            case .all:
+                lastMessage = "已重命名 \(changedCount) 个文件，分组已按新文件名回填并保存"
+            case .selection:
+                lastMessage = "已重命名 \(changedCount) 个选中文件"
+            case .group:
+                lastMessage = "已重命名「\(groupName ?? "分组")」中的 \(changedCount) 个文件"
+            }
+            cancelPendingRename()
         } catch {
             lastMessage = "重命名失败：\(error.localizedDescription)"
         }

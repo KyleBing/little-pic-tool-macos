@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		037079BA8D0D940ED7BD8C36 /* ImageCropOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = A95FC65D4CEEDDC28363A69F /* ImageCropOverlay.swift */; };
 		1C53A11E1CB68D5ED87A7FD3 /* QuickLookOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7AA32501F84224C987356AC9 /* QuickLookOverlay.swift */; };
 		1DBA449967853115DE1348BD /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE409B72634E88C2F7E20DDE /* ContentView.swift */; };
 		26EA08E3DD7E834D5BC9906B /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 162F947E5E672A7ADF45F98A /* Assets.xcassets */; };
@@ -46,6 +47,7 @@
 		9C02FDA537288673CBFCA36D /* ListSortView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListSortView.swift; sourceTree = "<group>"; };
 		9EF60A2FAF16DEBB585EDC3F /* ImageLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageLoader.swift; sourceTree = "<group>"; };
 		A5E6E82E7C6E2041DE2C7A64 /* GroupPersistence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GroupPersistence.swift; sourceTree = "<group>"; };
+		A95FC65D4CEEDDC28363A69F /* ImageCropOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageCropOverlay.swift; sourceTree = "<group>"; };
 		B0B0B8C91330362050FC185C /* HoverFeedback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HoverFeedback.swift; sourceTree = "<group>"; };
 		CB696986BDE3929C1E6CC020 /* PicSort.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = PicSort.entitlements; sourceTree = "<group>"; };
 		DB66815A3C69ED4238C6F547 /* ImageSortStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageSortStore.swift; sourceTree = "<group>"; };
@@ -105,6 +107,7 @@
 				81109D8D10E8C0521A07888C /* EdgeCropSheet.swift */,
 				6157AEFE3DDC843007AD0CC1 /* GroupStripView.swift */,
 				B0B0B8C91330362050FC185C /* HoverFeedback.swift */,
+				A95FC65D4CEEDDC28363A69F /* ImageCropOverlay.swift */,
 				748011A7B70F3E39938E69B4 /* ImageTableView.swift */,
 				9C02FDA537288673CBFCA36D /* ListSortView.swift */,
 				7AA32501F84224C987356AC9 /* QuickLookOverlay.swift */,
@@ -205,6 +208,7 @@
 				41CB128547FEB3B5BC482111 /* GroupStripView.swift in Sources */,
 				886DD8C85528D2AF6AF34064 /* HoverFeedback.swift in Sources */,
 				D7D607A8EEE37F01FF16A276 /* ImageConvertService.swift in Sources */,
+				037079BA8D0D940ED7BD8C36 /* ImageCropOverlay.swift in Sources */,
 				9FE52FD9DCFBA8CAF59A3F9A /* ImageItem.swift in Sources */,
 				443D1D8D548C9188C413CD57 /* ImageLoader.swift in Sources */,
 				590B83F4A29D8123E52F30A0 /* ImageSortStore.swift in Sources */,

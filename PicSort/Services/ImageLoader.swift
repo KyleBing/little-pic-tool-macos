@@ -116,19 +116,36 @@ enum ImageLoader {
         return CGSize(width: w, height: h)
     }
 
+    /// Shared GPU-backed CIContext — avoids rebuilding Metal pipelines on every rotated image.
+    private static let sharedCIContext = CIContext(options: [.useSoftwareRenderer: false])
+
     /// Decode for edge measure / hover px: bake EXIF orientation and set `NSImage.size`
     /// to true pixel size so guides match CGImage crop (not Retina “points”).
     static func imageForPixelMeasure(at url: URL) -> NSImage? {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-              CGImageSourceGetCount(source) > 0,
-              let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+        guard let upright = uprightFullCGImage(at: url) else {
             return nil
         }
-        let upright = uprightCGImage(cgImage, source: source)
         return NSImage(
             cgImage: upright,
             size: NSSize(width: upright.width, height: upright.height)
         )
+    }
+
+    /// Eagerly decode the full-resolution bitmap on the caller's thread with EXIF orientation baked in.
+    static func uprightFullCGImage(at url: URL) -> CGImage? {
+        let sourceOptions: [CFString: Any] = [kCGImageSourceShouldCache: false]
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, sourceOptions as CFDictionary),
+              CGImageSourceGetCount(source) > 0 else {
+            return nil
+        }
+        let decodeOptions: [CFString: Any] = [
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceShouldCache: true
+        ]
+        guard let cgImage = CGImageSourceCreateImageAtIndex(source, 0, decodeOptions as CFDictionary) else {
+            return nil
+        }
+        return uprightCGImage(cgImage, source: source)
     }
 
     /// Visually upright bitmap with EXIF orientation baked into pixels.
@@ -137,10 +154,44 @@ enum ImageLoader {
         let raw = (props?[kCGImagePropertyOrientation] as? NSNumber)?.int32Value ?? 1
         guard raw != 1 else { return image }
         let oriented = CIImage(cgImage: image).oriented(forExifOrientation: raw)
-        let ciContext = CIContext(options: [.useSoftwareRenderer: false])
         let rect = oriented.extent.integral
-        guard let out = ciContext.createCGImage(oriented, from: rect) else { return image }
+        guard let out = sharedCIContext.createCGImage(oriented, from: rect) else { return image }
         return out
+    }
+
+    /// Hardware-downsampled, EXIF-oriented, eagerly decoded preview bitmap.
+    /// Always ignores tiny embedded EXIF thumbnails and never upscales smaller images.
+    static func preview(for url: URL, maxPixelSize: CGFloat) -> (image: CGImage, fullPixelSize: CGSize)? {
+        let maxSize = max(maxPixelSize, 1)
+        let sourceOptions: [CFString: Any] = [kCGImageSourceShouldCache: false]
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, sourceOptions as CFDictionary),
+              CGImageSourceGetCount(source) > 0 else {
+            return nil
+        }
+
+        let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+        let rawW = props?[kCGImagePropertyPixelWidth] as? CGFloat
+            ?? (props?[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue ?? 0
+        let rawH = props?[kCGImagePropertyPixelHeight] as? CGFloat
+            ?? (props?[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue ?? 0
+        let orientation = (props?[kCGImagePropertyOrientation] as? NSNumber)?.int32Value ?? 1
+        let swapsAxes = (5...8).contains(orientation)
+        let declaredFull = swapsAxes ? CGSize(width: rawH, height: rawW) : CGSize(width: rawW, height: rawH)
+
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxSize,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceShouldCache: true
+        ]
+        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+            return nil
+        }
+        let fullSize = (declaredFull.width > 0 && declaredFull.height > 0)
+            ? declaredFull
+            : CGSize(width: cgImage.width, height: cgImage.height)
+        return (cgImage, fullSize)
     }
 
     /// Decode a thumbnail as `CGImage` (safe to pass across threads; wrap in `NSImage` on the main actor).

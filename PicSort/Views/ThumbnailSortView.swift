@@ -16,7 +16,7 @@ private let insertMidOffset: CGFloat = cellPadding + gridGutter / 2
 private let insertLineWidth: CGFloat = 5
 
 struct ThumbnailSortView: View {
-    @EnvironmentObject private var store: ImageSortStore
+    @Environment(ImageSortStore.self) private var store
     @State private var draggingIDs: Set<UUID> = []
     @State private var insertion: DropInsertion?
     /// Snapshot of pool order while dragging — avoids rebuilding displayedItems on every mouse move.
@@ -64,6 +64,12 @@ struct ThumbnailSortView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(nsColor: .windowBackgroundColor))
         .contextMenu {
+            Button("裁切") {
+                let id = store.focusedItem?.id ?? store.selectedIDs.first
+                NotificationCenter.default.post(name: .picSortStartCrop, object: id)
+            }
+            .disabled(store.focusedItem == nil && store.selectedIDs.isEmpty)
+            Divider()
             Button("置顶") { store.moveSelectionToTop() }
                 .disabled(store.selectedIDs.isEmpty)
             Button("上移") { store.moveSelectionUp() }
@@ -73,8 +79,11 @@ struct ThumbnailSortView: View {
             Button("置底") { store.moveSelectionToBottom() }
                 .disabled(store.selectedIDs.isEmpty)
             Divider()
+            Button("用选中项新建分组") { store.createGroupWithSelection() }
+                .disabled(store.selectedIDs.isEmpty)
+            Divider()
             Button("移到废纸篓", role: .destructive) {
-                store.prepareDeleteSelection()
+                store.deleteSelection()
             }
             .disabled(!store.canDeleteSelection)
         }
@@ -199,6 +208,7 @@ private struct ThumbnailCell: View {
             ZStack(alignment: .topLeading) {
                 CachedThumbnail(
                     url: item.url,
+                    revision: item.contentRevision,
                     maxPixelSize: 320,
                     fitMode: fitMode,
                     imageBorderColor: borderColor,

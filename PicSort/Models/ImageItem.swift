@@ -9,13 +9,15 @@ struct ImageItem: Identifiable, Hashable, Codable {
     let fileSize: Int64
     let creationDate: Date?
     let modificationDate: Date?
+    let contentRevision: Int
 
     init(
         id: UUID = UUID(),
         url: URL,
         fileSize: Int64 = 0,
         creationDate: Date? = nil,
-        modificationDate: Date? = nil
+        modificationDate: Date? = nil,
+        contentRevision: Int = 0
     ) {
         self.id = id
         self.url = url
@@ -24,6 +26,7 @@ struct ImageItem: Identifiable, Hashable, Codable {
         self.fileSize = fileSize
         self.creationDate = creationDate
         self.modificationDate = modificationDate
+        self.contentRevision = contentRevision
     }
 
     var displayName: String {
@@ -38,14 +41,16 @@ struct ImageItem: Identifiable, Hashable, Codable {
     func withFileURL(
         _ newURL: URL,
         fileSize: Int64? = nil,
-        modificationDate: Date? = nil
+        modificationDate: Date? = nil,
+        contentRevision: Int? = nil
     ) -> ImageItem {
         ImageItem(
             id: id,
             url: newURL,
             fileSize: fileSize ?? self.fileSize,
             creationDate: creationDate,
-            modificationDate: modificationDate ?? self.modificationDate
+            modificationDate: modificationDate ?? self.modificationDate,
+            contentRevision: contentRevision ?? self.contentRevision
         )
     }
 
@@ -97,7 +102,7 @@ enum AppMode: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .sort: return "排序"
+        case .sort: return "重命名"
         case .convert: return "转换"
         case .edgeCrop: return "裁切"
         }

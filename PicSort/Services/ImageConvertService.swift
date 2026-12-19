@@ -83,6 +83,20 @@ enum ConvertOutputDestination: String, CaseIterable, Identifiable {
     }
 }
 
+enum EdgeCropOutputMode: String, CaseIterable, Identifiable, Sendable {
+    case replaceOriginal
+    case createNew
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .replaceOriginal: return "替换原文件"
+        case .createNew: return "生成新文件"
+        }
+    }
+}
+
 struct EdgeCropInsets: Sendable, Equatable {
     var top: Int = 0
     var right: Int = 0
@@ -384,11 +398,12 @@ enum ImageConvertService {
         return .converted(record)
     }
 
-    /// Batch crop edges in place — replaces originals, no format conversion.
-    static func cropEdgesInPlace(
+    /// Batch crop edges — either replacing originals or writing new `_cropped` files beside them, without format conversion.
+    static func cropEdges(
         items: [ImageItem],
         folderURL: URL,
         insets: EdgeCropInsets,
+        outputMode: EdgeCropOutputMode,
         progress: ((Int, Int) -> Void)? = nil
     ) throws -> ConvertJobResult {
         guard !insets.isEmpty else {
@@ -403,7 +418,7 @@ enum ImageConvertService {
         for (index, item) in items.enumerated() {
             progress?(index, total)
             do {
-                let record = try cropOneReplacingOriginal(item: item, insets: insets)
+                let record = try cropOne(item: item, insets: insets, outputMode: outputMode)
                 result.converted += 1
                 result.beforeBytes += record.beforeBytes
                 result.afterBytes += record.afterBytes
@@ -417,9 +432,66 @@ enum ImageConvertService {
         return result
     }
 
-    private static func cropOneReplacingOriginal(
+    struct SingleCropResult: Sendable {
+        let record: ConvertedFileRecord
+        let convertedToPNGFallback: Bool
+        let outputWidth: Int
+        let outputHeight: Int
+    }
+
+    /// Convert a normalized top-left-origin crop rect `[0, 1] × [0, 1]` into integer pixel insets.
+    static func cropInsets(for normalizedRect: CGRect, pixelWidth: Int, pixelHeight: Int) -> EdgeCropInsets {
+        let w = max(1, pixelWidth)
+        let h = max(1, pixelHeight)
+        let clampedX = min(max(normalizedRect.minX, 0), 1)
+        let clampedY = min(max(normalizedRect.minY, 0), 1)
+        let clampedMaxX = min(max(normalizedRect.maxX, clampedX), 1)
+        let clampedMaxY = min(max(normalizedRect.maxY, clampedY), 1)
+
+        let left = max(0, min(w - 1, Int((clampedX * CGFloat(w)).rounded())))
+        let top = max(0, min(h - 1, Int((clampedY * CGFloat(h)).rounded())))
+        let rightEdge = max(left + 1, min(w, Int((clampedMaxX * CGFloat(w)).rounded())))
+        let bottomEdge = max(top + 1, min(h, Int((clampedMaxY * CGFloat(h)).rounded())))
+        return EdgeCropInsets(
+            top: top,
+            right: w - rightEdge,
+            bottom: h - bottomEdge,
+            left: left
+        )
+    }
+
+    /// Crop a single image by a normalized top-left-origin rect.
+    static func cropSingleImage(
         item: ImageItem,
-        insets: EdgeCropInsets
+        normalizedRect: CGRect,
+        outputMode: EdgeCropOutputMode
+    ) throws -> SingleCropResult {
+        guard let source = CGImageSourceCreateWithURL(item.url as CFURL, nil) else {
+            throw ConvertError.cannotRead(item.displayName)
+        }
+        guard CGImageSourceGetCount(source) > 0,
+              let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+            throw ConvertError.cannotRead(item.displayName)
+        }
+
+        let upright = ImageLoader.uprightCGImage(cgImage, source: source)
+        let insets = cropInsets(for: normalizedRect, pixelWidth: upright.width, pixelHeight: upright.height)
+        guard !insets.isEmpty else {
+            throw ConvertError.cropEmpty
+        }
+        let cropped = try applyEdgeCrop(upright, insets: insets, name: item.displayName)
+        return try saveCroppedImage(
+            cropped,
+            item: item,
+            source: source,
+            outputMode: outputMode
+        )
+    }
+
+    private static func cropOne(
+        item: ImageItem,
+        insets: EdgeCropInsets,
+        outputMode: EdgeCropOutputMode
     ) throws -> ConvertedFileRecord {
         guard let source = CGImageSourceCreateWithURL(item.url as CFURL, nil) else {
             throw ConvertError.cannotRead(item.displayName)
@@ -432,53 +504,117 @@ enum ImageConvertService {
         // Bake EXIF orientation first so "上/下" match what the user sees when measuring.
         let upright = ImageLoader.uprightCGImage(cgImage, source: source)
         let cropped = try applyEdgeCrop(upright, insets: insets, name: item.displayName)
-        let ext = item.fileExtension.isEmpty ? "png" : item.fileExtension.lowercased()
-        let format = outputFormat(forExtension: ext)
+        return try saveCroppedImage(
+            cropped,
+            item: item,
+            source: source,
+            outputMode: outputMode
+        ).record
+    }
+
+    private static let writableTypeIdentifiers: Set<String> = {
+        Set((CGImageDestinationCopyTypeIdentifiers() as? [String]) ?? [])
+    }()
+
+    private static func resolveWritableCropFormat(
+        forExtension ext: String,
+        width: Int,
+        height: Int
+    ) -> (utType: UTType, ext: String, supportsQuality: Bool, didFallbackToPNG: Bool) {
+        let lower = ext.isEmpty ? "png" : ext.lowercased()
+        let preferred: (UTType, Bool)
+        switch lower {
+        case "jpg", "jpeg", "jfif", "jpe": preferred = (.jpeg, true)
+        case "png": preferred = (.png, false)
+        case "heic", "heif": preferred = (.heic, true)
+        case "tif", "tiff": preferred = (.tiff, false)
+        case "gif": preferred = (.gif, false)
+        case "bmp": preferred = (.bmp, false)
+        case "jp2": preferred = (UTType("public.jpeg-2000") ?? .png, true)
+        case "ico": preferred = (.ico, false)
+        case "webp": preferred = (.webP, true)
+        default:
+            preferred = (UTType(filenameExtension: lower) ?? .png, false)
+        }
+
+        let icoTooLarge = preferred.0 == .ico && (width > 256 || height > 256)
+        if !icoTooLarge && writableTypeIdentifiers.contains(preferred.0.identifier) {
+            return (preferred.0, lower, preferred.1, false)
+        }
+        return (.png, "png", false, lower != "png")
+    }
+
+    private static func saveCroppedImage(
+        _ cropped: CGImage,
+        item: ImageItem,
+        source: CGImageSource,
+        outputMode: EdgeCropOutputMode
+    ) throws -> SingleCropResult {
+        let resolved = resolveWritableCropFormat(
+            forExtension: item.fileExtension,
+            width: cropped.width,
+            height: cropped.height
+        )
         let beforeBytes = fileByteCount(at: item.url)
 
-        let tempName = ".__picsort_crop_\(item.id.uuidString).\(format.fileExtension)"
-        let tempURL = item.url.deletingLastPathComponent().appendingPathComponent(tempName)
+        let directory = item.url.deletingLastPathComponent()
+        let tempName = ".__picsort_crop_\(UUID().uuidString).\(resolved.ext)"
+        let tempURL = directory.appendingPathComponent(tempName)
         defer { try? FileManager.default.removeItem(at: tempURL) }
 
         // Orientation already baked into pixels — do not re-tag the old EXIF orientation.
         try write(
             image: cropped,
             to: tempURL,
-            format: format,
+            utType: resolved.utType,
+            supportsQuality: resolved.supportsQuality,
             quality: 0.95,
             source: source,
             preserveOrientation: false
         )
 
-        // Replace original with cropped file (same path / name).
         let fm = FileManager.default
-        if fm.fileExists(atPath: item.url.path) {
-            try fm.removeItem(at: item.url)
+        let destinationURL: URL
+        switch outputMode {
+        case .replaceOriginal:
+            if resolved.didFallbackToPNG {
+                let dest = uniqueDestinationURL(in: directory, baseName: item.baseName, ext: resolved.ext)
+                try fm.moveItem(at: tempURL, to: dest)
+                if fm.fileExists(atPath: item.url.path) {
+                    var resulting: NSURL?
+                    try? fm.trashItem(at: item.url, resultingItemURL: &resulting)
+                }
+                destinationURL = dest
+            } else {
+                if fm.fileExists(atPath: item.url.path) {
+                    _ = try fm.replaceItemAt(item.url, withItemAt: tempURL, backupItemName: nil, options: [])
+                } else {
+                    try fm.moveItem(at: tempURL, to: item.url)
+                }
+                destinationURL = item.url
+            }
+        case .createNew:
+            let dest = uniqueDestinationURL(in: directory, baseName: "\(item.baseName)_cropped", ext: resolved.ext)
+            try fm.moveItem(at: tempURL, to: dest)
+            destinationURL = dest
         }
-        try fm.moveItem(at: tempURL, to: item.url)
 
-        let afterBytes = fileByteCount(at: item.url)
-        return ConvertedFileRecord(
+        let afterBytes = fileByteCount(at: destinationURL)
+        let record = ConvertedFileRecord(
             id: item.id,
             sourceURL: item.url,
             sourceName: item.displayName,
-            destinationURL: item.url,
-            destinationName: item.displayName,
+            destinationURL: destinationURL,
+            destinationName: destinationURL.lastPathComponent,
             beforeBytes: beforeBytes,
             afterBytes: afterBytes
         )
-    }
-
-    private static func outputFormat(forExtension ext: String) -> ConvertOutputFormat {
-        switch ext.lowercased() {
-        case "jpg", "jpeg", "jfif", "jpe": return .jpeg
-        case "png": return .png
-        case "heic", "heif": return .heic
-        case "tif", "tiff": return .tiff
-        case "gif": return .gif
-        case "webp": return .webp
-        default: return .png
-        }
+        return SingleCropResult(
+            record: record,
+            convertedToPNGFallback: resolved.didFallbackToPNG,
+            outputWidth: cropped.width,
+            outputHeight: cropped.height
+        )
     }
 
     /// Crop edges on an already-upright image.
@@ -503,8 +639,22 @@ enum ImageConvertService {
 
         // CGContext / CGImage: origin at bottom-left, +y up.
         // Visual top is high Y, so kept region starts at y = bottom.
-        let colorSpace = image.colorSpace ?? CGColorSpaceCreateDeviceRGB()
-        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue
+        let sourceSpace = image.colorSpace
+        let colorSpace: CGColorSpace
+        if let sourceSpace, sourceSpace.model == .rgb, sourceSpace.supportsOutput {
+            colorSpace = sourceSpace
+        } else {
+            colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        }
+        let hasAlpha: Bool = {
+            switch image.alphaInfo {
+            case .premultipliedFirst, .premultipliedLast, .first, .last:
+                return true
+            default:
+                return false
+            }
+        }()
+        let bitmapInfo = (hasAlpha ? CGImageAlphaInfo.premultipliedLast : CGImageAlphaInfo.noneSkipLast).rawValue
         guard let ctx = CGContext(
             data: nil,
             width: newW,
@@ -561,13 +711,33 @@ enum ImageConvertService {
         source: CGImageSource,
         preserveOrientation: Bool = true
     ) throws {
-        let type = format.utType.identifier as CFString
+        try write(
+            image: image,
+            to: url,
+            utType: format.utType,
+            supportsQuality: format.supportsQuality,
+            quality: quality,
+            source: source,
+            preserveOrientation: preserveOrientation
+        )
+    }
+
+    private static func write(
+        image: CGImage,
+        to url: URL,
+        utType: UTType,
+        supportsQuality: Bool,
+        quality: Double,
+        source: CGImageSource,
+        preserveOrientation: Bool = true
+    ) throws {
+        let type = utType.identifier as CFString
         guard let destination = CGImageDestinationCreateWithURL(url as CFURL, type, 1, nil) else {
             throw ConvertError.cannotWrite(url.lastPathComponent)
         }
 
         var props: [CFString: Any] = [:]
-        if format.supportsQuality {
+        if supportsQuality {
             let q = min(1.0, max(0.1, quality))
             props[kCGImageDestinationLossyCompressionQuality] = q
         }

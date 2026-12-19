@@ -1,9 +1,10 @@
 import SwiftUI
 
 struct SettingsView: View {
-    @EnvironmentObject private var store: ImageSortStore
+    @Environment(ImageSortStore.self) private var store
 
     var body: some View {
+        @Bindable var store = store
         Form {
             Section("缩略图") {
                 Stepper("每行数量：\(store.thumbnailColumnsPerRow)", value: $store.thumbnailColumnsPerRow, in: 2...12)
@@ -30,7 +31,13 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
                 }
-                Slider(value: $store.slideshowInterval, in: 0.1...30, step: 0.1)
+                Slider(
+                    value: Binding(
+                        get: { store.slideshowInterval },
+                        set: { store.slideshowInterval = (min(max($0, 0.1), 30) * 10).rounded() / 10 }
+                    ),
+                    in: 0.1...30
+                )
                 HStack {
                     Text("0.1 秒")
                         .font(.caption2)

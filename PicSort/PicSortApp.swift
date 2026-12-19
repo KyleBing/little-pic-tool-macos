@@ -2,19 +2,34 @@ import SwiftUI
 
 extension Notification.Name {
     static let picSortStartSlideshow = Notification.Name("picSortStartSlideshow")
+    static let picSortStartCrop = Notification.Name("picSortStartCrop")
 }
 
 @main
 struct PicSortApp: App {
-    @StateObject private var store = ImageSortStore()
+    @State private var store = ImageSortStore()
 
     var body: some Scene {
         WindowGroup {
             ContentView()
-                .environmentObject(store)
+                .environment(store)
                 .frame(minWidth: 960, minHeight: 640)
         }
         .commands {
+            PicSortCommands(store: store)
+        }
+
+        Settings {
+            SettingsView()
+                .environment(store)
+        }
+    }
+}
+
+private struct PicSortCommands: Commands {
+    let store: ImageSortStore
+
+    var body: some Commands {
             CommandGroup(replacing: .newItem) {
                 Button("打开文件夹…") {
                     store.openFolder()
@@ -56,7 +71,7 @@ struct PicSortApp: App {
                 .disabled(store.focusedItem == nil && store.selectedIDs.count != 1)
 
                 Divider()
-                Button("保存分组") {
+                Button("存储分组配置") {
                     store.saveProject()
                 }
                 .keyboardShortcut("s", modifiers: .command)
@@ -68,7 +83,7 @@ struct PicSortApp: App {
                 .disabled(store.folderURL == nil || !store.projectFileExists)
             }
             CommandMenu("查看") {
-                Button("排序模式") {
+                Button("重命名模式") {
                     store.appMode = .sort
                 }
                 .disabled(store.appMode == .sort)
@@ -101,7 +116,12 @@ struct PicSortApp: App {
                 .disabled(!store.canConvert || store.appMode != .convert)
             }
             CommandMenu("裁切") {
-                Button("执行裁切…") {
+                Button("裁切当前图片") {
+                    NotificationCenter.default.post(name: .picSortStartCrop, object: nil)
+                }
+                .disabled(store.focusedItem == nil && store.displayedItems.isEmpty)
+                Divider()
+                Button("执行批量边缘裁切…") {
                     store.appMode = .edgeCrop
                     store.prepareEdgeCrop(
                         scope: store.selectedIDs.isEmpty ? .allDisplayed : .selection
@@ -140,19 +160,26 @@ struct PicSortApp: App {
                     .keyboardShortcut(.downArrow, modifiers: .command)
                     .disabled(store.selectedIDs.isEmpty)
                 Divider()
-                Button("移到废纸篓") { store.prepareDeleteSelection() }
+                Button("新建暂存组") { store.createGroup() }
+                    .disabled(store.items.isEmpty)
+                Button("用选中项新建分组") { store.createGroupWithSelection() }
+                    .disabled(store.selectedIDs.isEmpty)
+                Divider()
+                Button("移到废纸篓") { store.deleteSelection() }
                     .keyboardShortcut(.delete, modifiers: [])
                     .disabled(!store.canDeleteSelection)
                 Divider()
-                Button("执行重命名") { store.executeRename() }
+                Button("重命名选中") { store.prepareExecute(scope: .selection) }
+                    .disabled(store.selectedIDs.isEmpty || store.appMode != .sort)
+                Button("重命名当前组") {
+                    if let id = store.activeGroupID {
+                        store.prepareExecute(scope: .group(id))
+                    }
+                }
+                .disabled((store.activeGroup?.itemIDs.isEmpty ?? true) || store.appMode != .sort)
+                Button("执行重命名") { store.prepareExecute(scope: .all) }
                     .keyboardShortcut(.return, modifiers: .command)
                     .disabled(!store.canExecute || store.appMode != .sort)
             }
-        }
-
-        Settings {
-            SettingsView()
-                .environmentObject(store)
-        }
     }
 }

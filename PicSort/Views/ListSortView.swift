@@ -4,7 +4,7 @@ import ImageIO
 import UniformTypeIdentifiers
 
 struct ListSortView: View {
-    @EnvironmentObject private var store: ImageSortStore
+    @Environment(ImageSortStore.self) private var store
     /// Fraction of content width for the list (default half). Persists across selection changes.
     @AppStorage("listPreviewSplitFraction") private var listFraction: Double = 0.5
     @State private var isDraggingDivider = false
@@ -26,7 +26,7 @@ struct ListSortView: View {
 
                 splitDivider(totalWidth: total)
 
-                previewPane
+                ListPreviewPane()
                     .frame(width: previewWidth, height: geo.size.height)
             }
         }
@@ -69,46 +69,50 @@ struct ListSortView: View {
         .background(isDraggingDivider ? Color.accentColor.opacity(0.25) : Color.clear)
     }
 
-    private var previewPane: some View {
+}
+
+private struct ListPreviewPane: View {
+    @Environment(ImageSortStore.self) private var store
+
+    var body: some View {
         ZStack {
             Color(nsColor: .windowBackgroundColor)
 
             if let item = store.focusedItem {
                 VStack(spacing: 0) {
-                    Text(item.displayName)
-                        .font(.headline)
-                        .lineLimit(1)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 16)
-                        .padding(.top, 12)
-                        .padding(.bottom, 8)
-
-                    AsyncImagePreview(url: item.url)
+                    ZStack(alignment: .topTrailing) {
+                        AsyncImagePreview(
+                            url: item.url,
+                            revision: item.contentRevision,
+                            neighborURLs: PreviewImageCache.neighborURLs(
+                                around: item.id,
+                                in: store.displayedItems,
+                                wrap: false
+                            )
+                        )
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .padding(.horizontal, 16)
+                        .padding(16)
 
-                    if store.appMode == .sort,
-                       let toName = store.plannedNames[item.id],
-                       toName != item.displayName {
-                        HStack(spacing: 8) {
-                            Text(item.displayName)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                            Image(systemName: "arrow.right")
-                                .foregroundStyle(.tertiary)
-                            Text(toName)
-                                .fontWeight(.medium)
-                                .lineLimit(1)
+                        Button {
+                            NotificationCenter.default.post(name: .picSortStartCrop, object: item.id)
+                        } label: {
+                            Image(systemName: "crop")
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(.primary)
+                                .frame(width: 28, height: 28)
+                                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                                .overlay {
+                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                        .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.75)
+                                }
+                                .shadow(color: .black.opacity(0.1), radius: 4, y: 1)
                         }
-                        .font(.caption)
-                        .padding(.horizontal, 16)
-                        .padding(.top, 8)
+                        .buttonStyle(.plain)
+                        .help("裁切图片")
+                        .padding(12)
                     }
 
-                    ImageMetadataFooter(
-                        item: item,
-                        plannedName: store.appMode == .sort ? store.plannedNames[item.id] : nil
-                    )
+                    ImageMetadataFooterHost(item: item)
                 }
             } else {
                 ContentUnavailableView(
@@ -123,20 +127,54 @@ struct ListSortView: View {
     }
 }
 
+private struct ImageMetadataFooterHost: View {
+    @Environment(ImageSortStore.self) private var store
+    let item: ImageItem
+
+    var body: some View {
+        ImageMetadataFooter(
+            item: item,
+            revision: item.contentRevision,
+            plannedName: store.isSortMode ? store.plannedNames[item.id] : nil
+        )
+    }
+}
+
 // MARK: - Image preview
 
 private struct AsyncImagePreview: View {
     let url: URL
+    let revision: Int
+    let neighborURLs: [URL]
     @State private var image: NSImage?
+    @State private var loadedURL: URL?
+    @State private var loadedRevision: Int = -1
+
+    private var reloadKey: String {
+        "\(url.path)|\(revision)"
+    }
+
+    private var displayedImage: NSImage? {
+        if loadedURL == url, loadedRevision == revision, let image {
+            return image
+        }
+        if let hit = PreviewImageCache.shared.cachedPreview(for: url) {
+            return hit.nsImage
+        }
+        if let thumb = ThumbnailCache.shared.cachedAny(for: url) {
+            return NSImage(cgImage: thumb, size: NSSize(width: thumb.width, height: thumb.height))
+        }
+        return nil
+    }
 
     var body: some View {
         GeometryReader { geo in
             ZStack {
-                if let image {
-                    let fitted = fittedSize(for: image.size, in: geo.size)
-                    Image(nsImage: image)
+                if let current = displayedImage {
+                    let fitted = fittedSize(for: current.size, in: geo.size)
+                    Image(nsImage: current)
                         .resizable()
-                        .interpolation(.high)
+                        .interpolation(.medium)
                         .frame(width: fitted.width, height: fitted.height)
                         .overlay {
                             Rectangle()
@@ -149,10 +187,20 @@ private struct AsyncImagePreview: View {
             }
             .frame(width: geo.size.width, height: geo.size.height)
         }
-        .task(id: url) {
-            image = await Task.detached(priority: .userInitiated) {
-                NSImage(contentsOf: url)
-            }.value
+        .task(id: reloadKey) {
+            if let hit = PreviewImageCache.shared.cachedPreview(for: url) {
+                image = hit.nsImage
+                loadedURL = url
+                loadedRevision = revision
+                PreviewImageCache.shared.prefetch(urls: neighborURLs)
+                return
+            }
+            let loaded = await PreviewImageCache.shared.loadPreview(for: url, priority: .userInitiated)
+            guard !Task.isCancelled else { return }
+            image = loaded?.nsImage
+            loadedURL = loaded != nil ? url : nil
+            loadedRevision = loaded != nil ? revision : -1
+            PreviewImageCache.shared.prefetch(urls: neighborURLs)
         }
     }
 
@@ -170,6 +218,7 @@ private struct AsyncImagePreview: View {
 
 private struct ImageMetadataFooter: View {
     let item: ImageItem
+    let revision: Int
     let plannedName: String?
 
     @State private var details = ImageFileDetails.empty
@@ -193,6 +242,35 @@ private struct ImageMetadataFooter: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Divider()
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(item.displayName)
+                    .font(.headline.weight(.bold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(2)
+                    .textSelection(.enabled)
+
+                if let plannedName, plannedName != item.displayName {
+                    HStack(spacing: 6) {
+                        Image(systemName: "arrow.right")
+                            .foregroundStyle(.tertiary)
+                        Text(plannedName)
+                            .fontWeight(.semibold)
+                            .foregroundStyle(Color.accentColor)
+                            .lineLimit(1)
+                            .textSelection(.enabled)
+                    }
+                    .font(.subheadline)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.top, 12)
+            .padding(.bottom, 10)
+
+            Divider()
+                .padding(.horizontal, 16)
+
             LazyVGrid(
                 columns: [
                     GridItem(.adaptive(minimum: 128, maximum: 220), spacing: 16, alignment: .topLeading)
@@ -215,21 +293,27 @@ private struct ImageMetadataFooter: View {
                 }
             }
             .padding(.horizontal, 16)
-            .padding(.vertical, 12)
+            .padding(.vertical, 10)
         }
         .background(Color(nsColor: .controlBackgroundColor))
-        .task(id: item.url) {
-            details = await Task.detached(priority: .utility) {
+        .task(id: "\(item.url.path)|\(item.fileSize)|\(item.modificationDate?.timeIntervalSince1970 ?? 0)|\(revision)") {
+            if let cached = ImageFileDetails.cached(for: item) {
+                details = cached
+                return
+            }
+            let loaded = await Task.detached(priority: .utility) {
                 ImageFileDetails.load(for: item)
             }.value
+            guard !Task.isCancelled else { return }
+            details = loaded
         }
     }
 
     private var infoRows: [InfoRow] {
+        let active = ImageFileDetails.cached(for: item) ?? details
         var rows: [InfoRow] = [
-            InfoRow(label: "文件名", value: item.displayName),
-            InfoRow(label: "类型", value: details.typeLabel),
-            InfoRow(label: "分辨率", value: details.resolutionLabel),
+            InfoRow(label: "类型", value: active.typeLabel),
+            InfoRow(label: "分辨率", value: active.resolutionLabel),
             InfoRow(label: "文件大小", value: Self.sizeFormatter.string(fromByteCount: item.fileSize)),
         ]
 
@@ -239,17 +323,14 @@ private struct ImageMetadataFooter: View {
         if let modified = item.modificationDate {
             rows.append(InfoRow(label: "修改时间", value: Self.dateFormatter.string(from: modified)))
         }
-        if let dpi = details.dpiLabel {
+        if let dpi = active.dpiLabel {
             rows.append(InfoRow(label: "分辨率 DPI", value: dpi))
         }
-        if let color = details.colorSpaceLabel {
+        if let color = active.colorSpaceLabel {
             rows.append(InfoRow(label: "色彩", value: color))
         }
-        if let bitDepth = details.bitDepthLabel {
+        if let bitDepth = active.bitDepthLabel {
             rows.append(InfoRow(label: "位深", value: bitDepth))
-        }
-        if let plannedName, plannedName != item.displayName {
-            rows.append(InfoRow(label: "计划名", value: plannedName))
         }
         rows.append(InfoRow(label: "路径", value: item.url.path))
         return rows
@@ -316,12 +397,31 @@ private struct ImageFileDetails: Sendable {
         return "\(bitsPerPixel) bit"
     }
 
-    static func load(for item: ImageItem) -> ImageFileDetails {
-        var details = ImageFileDetails.empty
+    private static let cache: NSCache<NSString, Box> = {
+        let c = NSCache<NSString, Box>()
+        c.countLimit = 1_000
+        return c
+    }()
 
-        let size = ImageLoader.pixelSize(of: item.url)
-        details.pixelWidth = Int(size.width.rounded())
-        details.pixelHeight = Int(size.height.rounded())
+    private final class Box: NSObject {
+        let value: ImageFileDetails
+        init(_ value: ImageFileDetails) { self.value = value }
+    }
+
+    private static func cacheKey(for item: ImageItem) -> NSString {
+        let mtime = item.modificationDate?.timeIntervalSince1970 ?? 0
+        return "\(item.url.path)|\(item.fileSize)|\(mtime)" as NSString
+    }
+
+    static func cached(for item: ImageItem) -> ImageFileDetails? {
+        cache.object(forKey: cacheKey(for: item))?.value
+    }
+
+    static func load(for item: ImageItem) -> ImageFileDetails {
+        if let hit = cached(for: item) {
+            return hit
+        }
+        var details = ImageFileDetails.empty
 
         let ext = item.fileExtension.lowercased()
         switch ext {
@@ -341,10 +441,18 @@ private struct ImageFileDetails: Sendable {
             }
         }
 
-        guard let source = CGImageSourceCreateWithURL(item.url as CFURL, nil),
+        let sourceOptions: [CFString: Any] = [kCGImageSourceShouldCache: false]
+        guard let source = CGImageSourceCreateWithURL(item.url as CFURL, sourceOptions as CFDictionary),
               let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] else {
             return details
         }
+
+        let w = props[kCGImagePropertyPixelWidth] as? Double
+            ?? (props[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue ?? 0
+        let h = props[kCGImagePropertyPixelHeight] as? Double
+            ?? (props[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue ?? 0
+        details.pixelWidth = Int(w.rounded())
+        details.pixelHeight = Int(h.rounded())
 
         if let dpiW = props[kCGImagePropertyDPIWidth] as? Double {
             details.dpiWidth = dpiW
@@ -366,6 +474,7 @@ private struct ImageFileDetails: Sendable {
             details.bitsPerPixel = depth
         }
 
+        cache.setObject(Box(details), forKey: cacheKey(for: item))
         return details
     }
 }

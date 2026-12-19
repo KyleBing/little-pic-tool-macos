@@ -2,8 +2,28 @@ import AppKit
 import SwiftUI
 
 /// AppKit table for smooth scrolling with many image thumbnails.
-struct ImageTableView: NSViewRepresentable {
-    @ObservedObject var store: ImageSortStore
+/// Wrapped in a tiny `View` so `@Observable` tracking works reliably across macOS 14+
+/// without invalidating `ListSortView` when only table selection or sort mode changes.
+struct ImageTableView: View {
+    var store: ImageSortStore
+
+    var body: some View {
+        let isSortMode = store.isSortMode
+        let _ = (
+            store.displayedItems,
+            store.activeGroupID,
+            store.selectedIDs,
+            store.plannedNames,
+            store.inlineRenameID,
+            store.thumbnailFitMode
+        )
+        ImageTableRepresentable(store: store, isSortMode: isSortMode)
+    }
+}
+
+private struct ImageTableRepresentable: NSViewRepresentable {
+    var store: ImageSortStore
+    var isSortMode: Bool
 
     func makeCoordinator() -> Coordinator {
         Coordinator(store: store)
@@ -56,11 +76,14 @@ struct ImageTableView: NSViewRepresentable {
 
         let menu = NSMenu()
         menu.addItem(NSMenuItem(title: "重命名", action: #selector(Coordinator.renameSelection(_:)), keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: "裁切", action: #selector(Coordinator.cropSelection(_:)), keyEquivalent: ""))
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "置顶", action: #selector(Coordinator.moveTop(_:)), keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: "上移", action: #selector(Coordinator.moveUp(_:)), keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: "下移", action: #selector(Coordinator.moveDown(_:)), keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: "置底", action: #selector(Coordinator.moveBottom(_:)), keyEquivalent: ""))
+        menu.addItem(.separator())
+        menu.addItem(NSMenuItem(title: "用选中项新建分组", action: #selector(Coordinator.createGroupWithSelection(_:)), keyEquivalent: ""))
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "移到废纸篓", action: #selector(Coordinator.deleteSelection(_:)), keyEquivalent: ""))
         for item in menu.items { item.target = context.coordinator }
@@ -82,21 +105,22 @@ struct ImageTableView: NSViewRepresentable {
 
         let signature = store.displayedItems.map(\.id)
         let poolKey = store.activeGroupID
-        let appMode = store.appMode
+        let isSortMode = store.isSortMode
         let renameID = store.inlineRenameID
 
-        var needsFullReload =
+        let needsFullReload =
             signature != context.coordinator.lastIDs
             || poolKey != context.coordinator.lastPoolID
 
         var needsVisibleReload = false
+        var needsInPlaceSubtitleUpdate = false
         if store.plannedNames != context.coordinator.plannedNames {
             context.coordinator.plannedNames = store.plannedNames
-            needsVisibleReload = true
+            needsInPlaceSubtitleUpdate = true
         }
-        if appMode != context.coordinator.lastAppMode {
-            context.coordinator.lastAppMode = appMode
-            needsVisibleReload = true
+        if isSortMode != context.coordinator.lastIsSortMode {
+            context.coordinator.lastIsSortMode = isSortMode
+            needsInPlaceSubtitleUpdate = true
         }
         if renameID != context.coordinator.lastRenameID {
             context.coordinator.lastRenameID = renameID
@@ -107,8 +131,8 @@ struct ImageTableView: NSViewRepresentable {
             needsVisibleReload = true
         }
 
-        // Paths can change after inline rename without id list changing.
-        let pathSignature = store.displayedItems.map(\.url.path)
+        // Paths or content revisions can change after inline rename / single-image crop without id list changing.
+        let pathSignature = store.displayedItems.map { "\($0.url.path)|\($0.contentRevision)" }
         if pathSignature != context.coordinator.lastPaths {
             context.coordinator.lastPaths = pathSignature
             needsVisibleReload = true
@@ -128,6 +152,8 @@ struct ImageTableView: NSViewRepresentable {
             if renameID != nil {
                 context.coordinator.focusRenameFieldIfNeeded()
             }
+        } else if needsInPlaceSubtitleUpdate {
+            context.coordinator.updateVisibleRowsInPlace()
         } else if store.selectedIDs != context.coordinator.lastSelectedIDs {
             context.coordinator.applySelection(store.selectedIDs, in: table)
         }
@@ -144,7 +170,7 @@ struct ImageTableView: NSViewRepresentable {
         var lastSelectedIDs: Set<UUID> = []
         var plannedNames: [UUID: String] = [:]
         var lastFitMode: ThumbnailFitMode = .crop
-        var lastAppMode: AppMode = .sort
+        var lastIsSortMode: Bool = true
         var lastRenameID: UUID?
         private var isApplyingSelection = false
         /// Prefer a size that Grid (320) can also satisfy via cache reuse.
@@ -153,7 +179,7 @@ struct ImageTableView: NSViewRepresentable {
         init(store: ImageSortStore) {
             self.store = store
             self.lastFitMode = store.thumbnailFitMode
-            self.lastAppMode = store.appMode
+            self.lastIsSortMode = store.isSortMode
             self.lastRenameID = store.inlineRenameID
         }
 
@@ -255,6 +281,47 @@ struct ImageTableView: NSViewRepresentable {
                 forRowIndexes: IndexSet(integersIn: visible.location..<(visible.location + visible.length)),
                 columnIndexes: IndexSet(integer: 0)
             )
+        }
+
+        /// Update existing visible cells without destroying them or rebuilding the window key view loop.
+        func updateVisibleRowsInPlace() {
+            guard let table = tableView else { return }
+            let visible = table.rows(in: table.visibleRect)
+            guard visible.length > 0 else { return }
+            let items = store.displayedItems
+            for row in visible.location..<(visible.location + visible.length) {
+                guard items.indices.contains(row),
+                      let cell = table.view(atColumn: 0, row: row, makeIfNecessary: false) as? ImageRowCell else {
+                    continue
+                }
+                let item = items[row]
+                let isRenaming = store.inlineRenameID == item.id
+                cell.configure(
+                    index: row + 1,
+                    itemID: item.id,
+                    url: item.url,
+                    title: item.displayName,
+                    subtitle: plannedSubtitle(for: item),
+                    fitMode: store.thumbnailFitMode,
+                    isRenaming: isRenaming,
+                    renameText: isRenaming ? store.inlineRenameText : item.baseName,
+                    onTop: { [weak self] in self?.reorderSingle(item.id) { $0.moveSelectionToTop() } },
+                    onUp: { [weak self] in self?.reorderSingle(item.id) { $0.moveSelectionUp() } },
+                    onDown: { [weak self] in self?.reorderSingle(item.id) { $0.moveSelectionDown() } },
+                    onBottom: { [weak self] in self?.reorderSingle(item.id) { $0.moveSelectionToBottom() } },
+                    onRenameCommit: { [weak self] text in
+                        guard let self else { return }
+                        self.store.inlineRenameText = text
+                        _ = self.store.commitInlineRename()
+                    },
+                    onRenameCancel: { [weak self] in
+                        self?.store.cancelInlineRename()
+                    },
+                    onRenameTextChange: { [weak self] text in
+                        self?.store.inlineRenameText = text
+                    }
+                )
+            }
         }
 
         func reloadVisibleThumbnails() {
@@ -377,6 +444,18 @@ struct ImageTableView: NSViewRepresentable {
             store.beginInlineRename()
         }
 
+        @objc func cropSelection(_ sender: Any?) {
+            if let table = tableView, table.clickedRow >= 0,
+               store.displayedItems.indices.contains(table.clickedRow) {
+                let id = store.displayedItems[table.clickedRow].id
+                NotificationCenter.default.post(name: .picSortStartCrop, object: id)
+                return
+            }
+            if let id = store.focusedItem?.id {
+                NotificationCenter.default.post(name: .picSortStartCrop, object: id)
+            }
+        }
+
         @objc func moveTop(_ sender: Any?) {
             store.moveSelectionToTop()
         }
@@ -393,8 +472,12 @@ struct ImageTableView: NSViewRepresentable {
             store.moveSelectionToBottom()
         }
 
+        @objc func createGroupWithSelection(_ sender: Any?) {
+            store.createGroupWithSelection()
+        }
+
         @objc func deleteSelection(_ sender: Any?) {
-            store.prepareDeleteSelection()
+            store.deleteSelection()
         }
 
         // MARK: NSTextFieldDelegate (inline rename)

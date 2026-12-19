@@ -1,8 +1,227 @@
 import SwiftUI
 
+/// Large tabular confirmation sheet for reviewing rename plans before execution.
+struct RenameConfirmSheet: View {
+    @Environment(ImageSortStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    @State private var searchText = ""
+
+    private struct Row: Identifiable {
+        let id: UUID
+        let index: Int
+        let groupName: String
+        let fromName: String
+        let toName: String
+    }
+
+    private var allRows: [Row] {
+        let labels = store.pendingRenameGroupLabels
+        return store.pendingPlan.enumerated().map { offset, item in
+            Row(
+                id: item.id,
+                index: offset + 1,
+                groupName: labels[item.id] ?? "未分组",
+                fromName: item.fromName,
+                toName: item.toName
+            )
+        }
+    }
+
+    private var filteredRows: [Row] {
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return allRows }
+        return allRows.filter {
+            $0.fromName.localizedCaseInsensitiveContains(query)
+                || $0.toName.localizedCaseInsensitiveContains(query)
+                || $0.groupName.localizedCaseInsensitiveContains(query)
+        }
+    }
+
+    private var showGroupColumn: Bool {
+        store.pendingRenameScope == .all && !store.groups.isEmpty
+    }
+
+    private var subtitle: String {
+        let changed = store.pendingPlan.count
+        let total = store.pendingRenameTotalCount
+        let unchanged = max(0, total - changed)
+        let extra = unchanged > 0 ? "（共 \(total) 个，\(unchanged) 个无需改动）" : ""
+        switch store.pendingRenameScope {
+        case .all:
+            return "将按当前顺序重命名 \(changed) 个文件\(extra)"
+        case .selection:
+            return "将重命名选中的 \(changed) 个文件\(extra)"
+        case .group:
+            let name = store.pendingRenameGroupName ?? "该分组"
+            return "将重命名「\(name)」中的 \(changed) 个文件\(extra)"
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            header
+            Divider()
+            Group {
+                if showGroupColumn {
+                    Table(filteredRows) {
+                        TableColumn("#") { row in
+                            Text("\(row.index)")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                        .width(44)
+
+                        TableColumn("分组") { row in
+                            Text(row.groupName)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .help(row.groupName)
+                        }
+                        .width(min: 90, ideal: 130, max: 200)
+
+                        TableColumn("原文件名") { row in
+                            Text(row.fromName)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .help(row.fromName)
+                        }
+                        .width(min: 220, ideal: 320)
+
+                        TableColumn("") { _ in
+                            Image(systemName: "arrow.right")
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
+                                .frame(maxWidth: .infinity)
+                        }
+                        .width(24)
+
+                        TableColumn("新文件名") { row in
+                            Text(row.toName)
+                                .fontWeight(.medium)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .help(row.toName)
+                        }
+                        .width(min: 220, ideal: 320)
+                    }
+                } else {
+                    Table(filteredRows) {
+                        TableColumn("#") { row in
+                            Text("\(row.index)")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                        .width(44)
+
+                        TableColumn("原文件名") { row in
+                            Text(row.fromName)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .help(row.fromName)
+                        }
+                        .width(min: 260, ideal: 380)
+
+                        TableColumn("") { _ in
+                            Image(systemName: "arrow.right")
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
+                                .frame(maxWidth: .infinity)
+                        }
+                        .width(24)
+
+                        TableColumn("新文件名") { row in
+                            Text(row.toName)
+                                .fontWeight(.medium)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .help(row.toName)
+                        }
+                        .width(min: 260, ideal: 380)
+                    }
+                }
+            }
+            .tableStyle(.inset(alternatesRowBackgrounds: true))
+            Divider()
+            footer
+        }
+        .frame(minWidth: 780, idealWidth: 920, minHeight: 520, idealHeight: 640)
+        .onDisappear {
+            if !store.showRenameConfirm && !store.pendingPlan.isEmpty {
+                store.cancelPendingRename()
+            }
+        }
+    }
+
+    private var header: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "pencil.circle.fill")
+                .font(.system(size: 28))
+                .foregroundStyle(.tint)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("确认重命名")
+                    .font(.title3.weight(.semibold))
+                Text(subtitle)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 12)
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(.secondary)
+                TextField("筛选文件名…", text: $searchText)
+                    .textFieldStyle(.plain)
+                if !searchText.isEmpty {
+                    Button {
+                        searchText = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(.tertiary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 7))
+            .frame(width: 220)
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 16)
+    }
+
+    private var footer: some View {
+        HStack(spacing: 12) {
+            Text(
+                searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    ? "共 \(allRows.count) 项变更 · 采用两阶段重命名，不会与同批文件冲突"
+                    : "已筛选 \(filteredRows.count) / \(allRows.count) 项"
+            )
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .monospacedDigit()
+            Spacer()
+            Button("取消") {
+                store.cancelPendingRename()
+                dismiss()
+            }
+            .keyboardShortcut(.cancelAction)
+            Button("确认重命名") {
+                store.executeRename()
+                dismiss()
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(.green)
+            .keyboardShortcut(.defaultAction)
+            .disabled(store.pendingPlan.isEmpty)
+        }
+        .padding(16)
+    }
+}
+
 /// Pre-convert confirmation with readable summary.
 struct ConvertConfirmSheet: View {
-    @EnvironmentObject private var store: ImageSortStore
+    @Environment(ImageSortStore.self) private var store
     @Environment(\.dismiss) private var dismiss
 
     private var targets: [ImageItem] { store.convertTargetItems }
@@ -111,7 +330,7 @@ struct ConvertConfirmSheet: View {
 
 /// Post-convert / post-crop result with size delta and delete-originals action.
 struct ConvertResultSheet: View {
-    @EnvironmentObject private var store: ImageSortStore
+    @Environment(ImageSortStore.self) private var store
     @Environment(\.dismiss) private var dismiss
 
     private var result: ConvertJobResult {
@@ -119,6 +338,7 @@ struct ConvertResultSheet: View {
     }
 
     var body: some View {
+        @Bindable var store = store
         VStack(alignment: .leading, spacing: 0) {
             header
             Divider()
@@ -161,7 +381,7 @@ struct ConvertResultSheet: View {
                     .font(.title3.weight(.semibold))
                 Text(
                     store.lastJobKind == .edgeCrop
-                        ? "已按设定裁切并替换原文件"
+                        ? (store.lastJobReplacedOriginals ? "已按设定裁切并替换原文件" : "已按设定裁切并在原目录生成新文件")
                         : (result.outputDirectoryPath.isEmpty ? " " : result.outputDirectoryPath)
                 )
                     .font(.caption)

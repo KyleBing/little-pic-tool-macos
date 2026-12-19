@@ -3,7 +3,7 @@ import AppKit
 
 /// Measure edges on a probe image, set crop px, then run in-place crop.
 struct EdgeCropConfirmSheet: View {
-    @EnvironmentObject private var store: ImageSortStore
+    @Environment(ImageSortStore.self) private var store
     @Environment(\.dismiss) private var dismiss
 
     @State private var probeImage: NSImage?
@@ -57,7 +57,11 @@ struct EdgeCropConfirmSheet: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("边缘裁切")
                     .font(.title3.weight(.semibold))
-                Text("放大边缘量取像素 → 填写上下左右 → 执行后直接替换原图（不转换格式）")
+                Text(
+                    store.edgeCropOutputMode == .replaceOriginal
+                        ? "放大边缘量取像素 → 填写上下左右 → 执行后直接替换原文件（不转换格式）"
+                        : "放大边缘量取像素 → 填写上下左右 → 执行后在原目录生成新文件（不转换格式）"
+                )
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
@@ -201,7 +205,8 @@ struct EdgeCropConfirmSheet: View {
     }
 
     private var controlsPane: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        @Bindable var store = store
+        return VStack(alignment: .leading, spacing: 16) {
             Text("裁切数值")
                 .font(.headline)
 
@@ -231,7 +236,11 @@ struct EdgeCropConfirmSheet: View {
                     .lineLimit(2)
             }
 
-            Text("将应用到选中/当前池共 \(targets.count) 张，完成后直接替换原文件。")
+            Text(
+                store.edgeCropOutputMode == .replaceOriginal
+                    ? "将应用到选中/当前池共 \(targets.count) 张，完成后直接替换原文件。"
+                    : "将应用到选中/当前池共 \(targets.count) 张，完成后在原目录生成新文件（保留原图）。"
+            )
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -266,13 +275,17 @@ struct EdgeCropConfirmSheet: View {
             Button("取消") { dismiss() }
                 .keyboardShortcut(.cancelAction)
             Spacer()
-            Button("执行裁切并替换原图") {
+            Button(store.edgeCropOutputMode == .replaceOriginal ? "执行裁切并替换原图" : "执行裁切并生成新文件") {
                 store.executeEdgeCrop()
             }
             .buttonStyle(.borderedProminent)
             .disabled(!store.canExecuteEdgeCrop)
             .keyboardShortcut(.defaultAction)
-            .help(store.edgeCropInsets.isEmpty ? "请先填写要裁掉的边缘像素" : "裁切后直接覆盖原文件")
+            .help(
+                store.edgeCropInsets.isEmpty
+                    ? "请先填写要裁掉的边缘像素"
+                    : (store.edgeCropOutputMode == .replaceOriginal ? "裁切后直接覆盖原文件" : "裁切后在原目录生成新文件")
+            )
         }
         .padding(16)
     }

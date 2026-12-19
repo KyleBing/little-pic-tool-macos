@@ -10,7 +10,7 @@ private struct GroupInsertion: Equatable {
 }
 
 struct GroupStripView: View {
-    @EnvironmentObject private var store: ImageSortStore
+    @Environment(ImageSortStore.self) private var store
     @State private var editingGroupID: UUID?
     @State private var editingName: String = ""
     @State private var dropTargetGroupID: UUID?
@@ -36,7 +36,8 @@ struct GroupStripView: View {
                         .foregroundStyle(.secondary)
                 }
 
-                Spacer(minLength: 8)
+                Divider()
+                    .frame(height: 16)
 
                 Button {
                     store.refreshFolder()
@@ -50,11 +51,15 @@ struct GroupStripView: View {
                 Button {
                     store.saveProject()
                 } label: {
-                    Label("保存分组", systemImage: "square.and.arrow.down")
+                    Label {
+                        Text("存储分组配置")
+                    } icon: {
+                        SaveDiskIcon()
+                    }
                 }
                 .buttonStyle(.borderless)
                 .disabled(!store.canSaveOrLoadProject)
-                .help("保存到当前文件夹 \(GroupPersistence.fileName)")
+                .help("将分组配置保存到当前文件夹 \(GroupPersistence.fileName)")
 
                 Button {
                     store.loadProject()
@@ -84,6 +89,7 @@ struct GroupStripView: View {
                 } label: {
                     Label("选中项加入…", systemImage: "rectangle.stack.badge.plus")
                 }
+                .fixedSize()
                 .disabled(store.selectedIDs.isEmpty || store.groups.isEmpty)
 
                 Button {
@@ -93,45 +99,50 @@ struct GroupStripView: View {
                 }
                 .buttonStyle(.borderless)
                 .disabled(store.selectedIDs.isEmpty || store.activeGroupID == nil)
+
+                Spacer(minLength: 0)
             }
 
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(alignment: .top, spacing: 12) {
-                    GroupTile(
-                        title: "未分组",
-                        count: store.ungroupedIDs.count,
-                        coverURL: coverURL(for: store.ungroupedIDs),
-                        selected: store.activeGroupID == nil,
-                        highlighted: dropOnUngrouped,
-                        insertion: nil,
-                        size: tileSize,
-                        placeholderSymbol: "tray",
-                        isEditing: false,
-                        editingText: .constant(""),
-                        onTap: { store.selectPool(groupID: nil) },
-                        onSubmitRename: {},
-                        onCancelRename: {}
-                    )
-                    .onDrop(of: [.text], isTargeted: $dropOnUngrouped) { providers in
-                        handleDropToUngrouped(providers)
-                    }
+            if !store.groups.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(alignment: .top, spacing: 12) {
+                        GroupTile(
+                            title: "未分组",
+                            count: store.ungroupedIDs.count,
+                            coverURL: coverItem(for: store.ungroupedIDs)?.url,
+                            coverRevision: coverItem(for: store.ungroupedIDs)?.contentRevision ?? 0,
+                            selected: store.activeGroupID == nil,
+                            highlighted: dropOnUngrouped,
+                            insertion: nil,
+                            size: tileSize,
+                            placeholderSymbol: "tray",
+                            isEditing: false,
+                            editingText: .constant(""),
+                            onTap: { store.selectPool(groupID: nil) },
+                            onSubmitRename: {},
+                            onCancelRename: {}
+                        )
+                        .onDrop(of: [.text], isTargeted: $dropOnUngrouped) { providers in
+                            handleDropToUngrouped(providers)
+                        }
 
-                    ForEach(store.groups) { group in
-                        groupTile(group)
+                        ForEach(store.groups) { group in
+                            groupTile(group)
+                        }
                     }
+                    .padding(.vertical, 2)
+                    .padding(.trailing, 4)
                 }
-                .padding(.vertical, 2)
-                .padding(.trailing, 4)
             }
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 10)
+        .padding(.vertical, store.groups.isEmpty ? 7 : 10)
         .background(.bar)
     }
 
-    private func coverURL(for ids: [UUID]) -> URL? {
+    private func coverItem(for ids: [UUID]) -> ImageItem? {
         guard let first = ids.first else { return nil }
-        return store.itemMap[first]?.url
+        return store.itemMap[first]
     }
 
     private func beginRename(_ group: StagingGroup) {
@@ -154,7 +165,8 @@ struct GroupStripView: View {
         return GroupTile(
             title: group.name,
             count: group.itemIDs.count,
-            coverURL: coverURL(for: group.itemIDs),
+            coverURL: coverItem(for: group.itemIDs)?.url,
+            coverRevision: coverItem(for: group.itemIDs)?.contentRevision ?? 0,
             selected: store.activeGroupID == group.id,
             highlighted: highlighted,
             insertion: insertion.flatMap { $0.isContentDrop ? nil : $0 },
@@ -181,7 +193,11 @@ struct GroupStripView: View {
                 store.addSelectionToGroup(group.id)
             }
             .disabled(store.selectedIDs.isEmpty)
-            Button("重命名…") {
+            Button("重命名组内文件…") {
+                store.prepareExecute(scope: .group(group.id))
+            }
+            .disabled(group.itemIDs.isEmpty)
+            Button("修改组名…") {
                 beginRename(group)
             }
             Divider()
@@ -287,6 +303,7 @@ private struct GroupTile: View {
     let title: String
     let count: Int
     let coverURL: URL?
+    var coverRevision: Int = 0
     let selected: Bool
     let highlighted: Bool
     let insertion: GroupInsertion?
@@ -307,7 +324,7 @@ private struct GroupTile: View {
                     .fill(Color.primary.opacity(isHovered && !selected ? 0.1 : 0.05))
 
                 if let coverURL {
-                    CachedThumbnail(url: coverURL, maxPixelSize: 240, fitMode: .crop)
+                    CachedThumbnail(url: coverURL, revision: coverRevision, maxPixelSize: 240, fitMode: .crop)
                         .frame(width: size, height: size)
                         .clipped()
                 } else {
@@ -475,5 +492,53 @@ private struct InlineRenameField: NSViewRepresentable {
             guard didFocus, !isCancelling else { return }
             onSubmit()
         }
+    }
+}
+
+/// Classic floppy-disk save icon (SF Symbols has no dedicated floppy-disk glyph).
+private struct SaveDiskIcon: View {
+    var body: some View {
+        Canvas { context, size in
+            let w = size.width
+            let h = size.height
+            let s = min(w, h)
+            let ox = (w - s) / 2
+            let oy = (h - s) / 2
+            func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+                CGPoint(x: ox + x * s, y: oy + y * s)
+            }
+
+            var outline = Path()
+            outline.move(to: pt(0.18, 0.08))
+            outline.addLine(to: pt(0.72, 0.08))
+            outline.addLine(to: pt(0.92, 0.28))
+            outline.addLine(to: pt(0.92, 0.82))
+            outline.addQuadCurve(to: pt(0.82, 0.92), control: pt(0.92, 0.92))
+            outline.addLine(to: pt(0.18, 0.92))
+            outline.addQuadCurve(to: pt(0.08, 0.82), control: pt(0.08, 0.92))
+            outline.addLine(to: pt(0.08, 0.18))
+            outline.addQuadCurve(to: pt(0.18, 0.08), control: pt(0.08, 0.08))
+            outline.closeSubpath()
+
+            // Top metal shutter
+            var shutter = Path()
+            shutter.move(to: pt(0.30, 0.08))
+            shutter.addLine(to: pt(0.30, 0.36))
+            shutter.addLine(to: pt(0.68, 0.36))
+            shutter.addLine(to: pt(0.68, 0.08))
+
+            // Bottom label area
+            var label = Path()
+            label.move(to: pt(0.24, 0.92))
+            label.addLine(to: pt(0.24, 0.58))
+            label.addLine(to: pt(0.76, 0.58))
+            label.addLine(to: pt(0.76, 0.92))
+
+            let style = StrokeStyle(lineWidth: 1.25, lineCap: .round, lineJoin: .round)
+            context.stroke(outline, with: .foreground, style: style)
+            context.stroke(shutter, with: .foreground, style: style)
+            context.stroke(label, with: .foreground, style: style)
+        }
+        .frame(width: 13, height: 13)
     }
 }
