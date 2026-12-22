@@ -38,8 +38,14 @@ final class ImageSortStore {
     /// Naming for the ungrouped pool.
     var renamePattern: RenamePattern = .padded
     var namePrefix: String = "img_"
+    var nameSuffix: String = ""
+    var usePrefix: Bool = true
+    var useSuffix: Bool = false
     var startIndex: Int = 1
     var padWidth: Int = 3
+    var findText: String = ""
+    var replaceText: String = ""
+    var useRegex: Bool = false
     var thumbnailAspect: ThumbnailAspect {
         didSet { UserDefaults.standard.set(thumbnailAspect.rawValue, forKey: "thumbnailAspect") }
     }
@@ -289,6 +295,25 @@ final class ImageSortStore {
         !items.isEmpty && isDirty
     }
 
+    var ungroupedRenameRule: RenameRule {
+        RenameRule(
+            pattern: renamePattern,
+            prefix: namePrefix,
+            suffix: nameSuffix,
+            usePrefix: usePrefix,
+            useSuffix: useSuffix,
+            startIndex: startIndex,
+            padWidth: padWidth,
+            findText: findText,
+            replaceText: replaceText,
+            useRegex: useRegex
+        )
+    }
+
+    var activeRenameRule: RenameRule {
+        activeGroup?.renameRule ?? ungroupedRenameRule
+    }
+
     var selectedItems: [ImageItem] {
         let map = itemMap
         return selectedIDs.compactMap { map[$0] }
@@ -312,19 +337,13 @@ final class ImageSortStore {
             let groupItems = group.itemIDs.compactMap { map[$0] }
             plan += RenameService.buildPlan(
                 items: groupItems,
-                pattern: group.renamePattern,
-                prefix: group.namePrefix,
-                startIndex: group.startIndex,
-                padWidth: group.padWidth
+                rule: group.renameRule
             )
         }
         let ungrouped = ungroupedIDs.compactMap { map[$0] }
         plan += RenameService.buildPlan(
             items: ungrouped,
-            pattern: renamePattern,
-            prefix: namePrefix,
-            startIndex: startIndex,
-            padWidth: padWidth
+            rule: ungroupedRenameRule
         )
         return plan
     }
@@ -345,7 +364,49 @@ final class ImageSortStore {
             } else {
                 namePrefix = newValue
             }
-            refreshPlannedNames()
+            noteNamingChanged()
+        }
+    }
+
+    var activeNameSuffix: String {
+        get { activeGroup?.nameSuffix ?? nameSuffix }
+        set {
+            if let idx = activeGroupIndex {
+                var group = groups[idx]
+                group.nameSuffix = newValue
+                groups[idx] = group
+            } else {
+                nameSuffix = newValue
+            }
+            noteNamingChanged()
+        }
+    }
+
+    var activeUsePrefix: Bool {
+        get { activeGroup?.usePrefix ?? usePrefix }
+        set {
+            if let idx = activeGroupIndex {
+                var group = groups[idx]
+                group.usePrefix = newValue
+                groups[idx] = group
+            } else {
+                usePrefix = newValue
+            }
+            noteNamingChanged()
+        }
+    }
+
+    var activeUseSuffix: Bool {
+        get { activeGroup?.useSuffix ?? useSuffix }
+        set {
+            if let idx = activeGroupIndex {
+                var group = groups[idx]
+                group.useSuffix = newValue
+                groups[idx] = group
+            } else {
+                useSuffix = newValue
+            }
+            noteNamingChanged()
         }
     }
 
@@ -359,7 +420,7 @@ final class ImageSortStore {
             } else {
                 renamePattern = newValue
             }
-            refreshPlannedNames()
+            noteNamingChanged()
         }
     }
 
@@ -373,7 +434,7 @@ final class ImageSortStore {
             } else {
                 startIndex = newValue
             }
-            refreshPlannedNames()
+            noteNamingChanged()
         }
     }
 
@@ -387,8 +448,78 @@ final class ImageSortStore {
             } else {
                 padWidth = newValue
             }
-            refreshPlannedNames()
+            noteNamingChanged()
         }
+    }
+
+    var activeFindText: String {
+        get { activeGroup?.findText ?? findText }
+        set {
+            if let idx = activeGroupIndex {
+                var group = groups[idx]
+                group.findText = newValue
+                groups[idx] = group
+            } else {
+                findText = newValue
+            }
+            noteNamingChanged()
+        }
+    }
+
+    var activeReplaceText: String {
+        get { activeGroup?.replaceText ?? replaceText }
+        set {
+            if let idx = activeGroupIndex {
+                var group = groups[idx]
+                group.replaceText = newValue
+                groups[idx] = group
+            } else {
+                replaceText = newValue
+            }
+            noteNamingChanged()
+        }
+    }
+
+    var activeUseRegex: Bool {
+        get { activeGroup?.useRegex ?? useRegex }
+        set {
+            if let idx = activeGroupIndex {
+                var group = groups[idx]
+                group.useRegex = newValue
+                groups[idx] = group
+            } else {
+                useRegex = newValue
+            }
+            noteNamingChanged()
+        }
+    }
+
+    var activeRegexError: String? {
+        guard activeUseRegex else { return nil }
+        return RenameService.regexError(in: activeFindText)
+    }
+
+    /// Live from → to preview for the focused image, or the first image in the current pool.
+    var activeRenamePreview: (from: String, to: String)? {
+        let pool = displayedItems
+        guard !pool.isEmpty else { return nil }
+        let item: ImageItem
+        if let focusedID, let focused = pool.first(where: { $0.id == focusedID }) {
+            item = focused
+        } else if let first = pool.first {
+            item = first
+        } else {
+            return nil
+        }
+        let toName = plannedNames[item.id] ?? item.displayName
+        return (item.displayName, toName)
+    }
+
+    func noteNamingChanged() {
+        if !items.isEmpty {
+            isDirty = true
+        }
+        refreshPlannedNames()
     }
 
     // MARK: - Recents
@@ -557,17 +688,18 @@ final class ImageSortStore {
         let plan = buildFullPlan()
         let plannedByID = Dictionary(uniqueKeysWithValues: plan.map { ($0.id, $0) })
 
-        func namingSettings(
-            prefix: String,
-            pattern: RenamePattern,
-            start: Int,
-            pad: Int
-        ) -> GroupPersistence.NamingSettings {
+        func namingSettings(_ rule: RenameRule) -> GroupPersistence.NamingSettings {
             GroupPersistence.NamingSettings(
-                namePrefix: prefix,
-                renamePattern: pattern.rawValue,
-                startIndex: start,
-                padWidth: pad
+                namePrefix: rule.prefix,
+                nameSuffix: rule.suffix,
+                usePrefix: rule.usePrefix,
+                useSuffix: rule.useSuffix,
+                renamePattern: rule.pattern.rawValue,
+                startIndex: rule.startIndex,
+                padWidth: rule.padWidth,
+                findText: rule.findText,
+                replaceText: rule.replaceText,
+                useRegex: rule.useRegex
             )
         }
 
@@ -598,12 +730,7 @@ final class ImageSortStore {
                     name: group.name,
                     kind: "group",
                     itemIDs: group.itemIDs,
-                    naming: namingSettings(
-                        prefix: group.namePrefix,
-                        pattern: group.renamePattern,
-                        start: group.startIndex,
-                        pad: group.padWidth
-                    )
+                    naming: namingSettings(group.renameRule)
                 )
             )
         }
@@ -613,12 +740,7 @@ final class ImageSortStore {
                 name: "未分组",
                 kind: "ungrouped",
                 itemIDs: ungroupedIDs,
-                naming: namingSettings(
-                    prefix: namePrefix,
-                    pattern: renamePattern,
-                    start: startIndex,
-                    pad: padWidth
-                )
+                naming: namingSettings(ungroupedRenameRule)
             )
         )
 
@@ -648,17 +770,12 @@ final class ImageSortStore {
                 id: group.id,
                 name: group.name,
                 fileNames: group.itemIDs.compactMap(fileName),
-                naming: namingSettings(
-                    prefix: group.namePrefix,
-                    pattern: group.renamePattern,
-                    start: group.startIndex,
-                    pad: group.padWidth
-                )
+                naming: namingSettings(group.renameRule)
             )
         }
 
         return GroupPersistence.ProjectFile(
-            version: 2,
+            version: 3,
             savedAt: Date(),
             description: "PicSort 完整操作计划：分组顺序、组内排序、命名规则，以及执行重命名时的 from→to 步骤。",
             stages: stages,
@@ -666,13 +783,73 @@ final class ImageSortStore {
             totalFiles: renameSteps.count,
             changingFiles: renameSteps.filter(\.willChange).count,
             ungroupedFileNames: ungroupedIDs.compactMap(fileName),
-            ungroupedNaming: namingSettings(
-                prefix: namePrefix,
-                pattern: renamePattern,
-                start: startIndex,
-                pad: padWidth
-            ),
+            ungroupedNaming: namingSettings(ungroupedRenameRule),
             groups: savedGroups
+        )
+    }
+
+    private func namingSettings(from rule: RenameRule) -> GroupPersistence.NamingSettings {
+        GroupPersistence.NamingSettings(
+            namePrefix: rule.prefix,
+            nameSuffix: rule.suffix,
+            usePrefix: rule.usePrefix,
+            useSuffix: rule.useSuffix,
+            renamePattern: rule.pattern.rawValue,
+            startIndex: rule.startIndex,
+            padWidth: rule.padWidth,
+            findText: rule.findText,
+            replaceText: rule.replaceText,
+            useRegex: rule.useRegex
+        )
+    }
+
+    private func applyUngroupedNaming(_ naming: GroupPersistence.NamingSettings) {
+        namePrefix = naming.namePrefix
+        nameSuffix = naming.nameSuffix
+        usePrefix = naming.usePrefix
+        useSuffix = naming.useSuffix
+        renamePattern = RenamePattern(rawValue: naming.renamePattern) ?? .padded
+        startIndex = naming.startIndex
+        padWidth = naming.padWidth
+        findText = naming.findText
+        replaceText = naming.replaceText
+        useRegex = naming.useRegex
+    }
+
+    private func stagingGroup(
+        from saved: GroupPersistence.SavedGroup,
+        itemIDs: [UUID]
+    ) -> StagingGroup {
+        stagingGroup(
+            id: saved.id,
+            name: saved.name,
+            itemIDs: itemIDs,
+            naming: saved.naming,
+            prefixOverride: nil
+        )
+    }
+
+    private func stagingGroup(
+        id: UUID,
+        name: String,
+        itemIDs: [UUID],
+        naming: GroupPersistence.NamingSettings,
+        prefixOverride: String?
+    ) -> StagingGroup {
+        StagingGroup(
+            id: id,
+            name: name,
+            itemIDs: itemIDs,
+            namePrefix: prefixOverride ?? naming.namePrefix,
+            nameSuffix: naming.nameSuffix,
+            usePrefix: naming.usePrefix,
+            useSuffix: naming.useSuffix,
+            renamePattern: RenamePattern(rawValue: naming.renamePattern) ?? .padded,
+            startIndex: naming.startIndex,
+            padWidth: naming.padWidth,
+            findText: naming.findText,
+            replaceText: naming.replaceText,
+            useRegex: naming.useRegex
         )
     }
 
@@ -683,21 +860,10 @@ final class ImageSortStore {
             names.compactMap { byName[$0]?.id }
         }
 
-        namePrefix = normalized.ungroupedNaming.namePrefix
-        renamePattern = RenamePattern(rawValue: normalized.ungroupedNaming.renamePattern) ?? .padded
-        startIndex = normalized.ungroupedNaming.startIndex
-        padWidth = normalized.ungroupedNaming.padWidth
+        applyUngroupedNaming(normalized.ungroupedNaming)
 
         groups = normalized.groups.map { saved in
-            StagingGroup(
-                id: saved.id,
-                name: saved.name,
-                itemIDs: resolve(saved.fileNames),
-                namePrefix: saved.naming.namePrefix,
-                renamePattern: RenamePattern(rawValue: saved.naming.renamePattern) ?? .padded,
-                startIndex: saved.naming.startIndex,
-                padWidth: saved.naming.padWidth
-            )
+            stagingGroup(from: saved, itemIDs: resolve(saved.fileNames))
         }
 
         let assigned = Set(groups.flatMap(\.itemIDs))
@@ -724,20 +890,10 @@ final class ImageSortStore {
                     $0.id,
                     $0.name,
                     $0.itemIDs.compactMap(nameOf),
-                    GroupPersistence.NamingSettings(
-                        namePrefix: $0.namePrefix,
-                        renamePattern: $0.renamePattern.rawValue,
-                        startIndex: $0.startIndex,
-                        padWidth: $0.padWidth
-                    )
+                    namingSettings(from: $0.renameRule)
                 )
             },
-            ungroupedNaming: GroupPersistence.NamingSettings(
-                namePrefix: namePrefix,
-                renamePattern: renamePattern.rawValue,
-                startIndex: startIndex,
-                padWidth: padWidth
-            )
+            ungroupedNaming: namingSettings(from: ungroupedRenameRule)
         )
     }
 
@@ -755,23 +911,18 @@ final class ImageSortStore {
             }
         }
 
-        namePrefix = snapshot.ungroupedNaming.namePrefix
-        renamePattern = RenamePattern(rawValue: snapshot.ungroupedNaming.renamePattern) ?? .padded
-        startIndex = snapshot.ungroupedNaming.startIndex
-        padWidth = snapshot.ungroupedNaming.padWidth
+        applyUngroupedNaming(snapshot.ungroupedNaming)
 
         groups = snapshot.groups.map { saved in
             let prefix = resetGroupIDs.contains(saved.id)
                 ? Self.defaultPrefix(forGroupName: saved.name)
                 : saved.naming.namePrefix
-            return StagingGroup(
+            return stagingGroup(
                 id: saved.id,
                 name: saved.name,
                 itemIDs: resolve(saved.names),
-                namePrefix: prefix,
-                renamePattern: RenamePattern(rawValue: saved.naming.renamePattern) ?? .padded,
-                startIndex: saved.naming.startIndex,
-                padWidth: saved.naming.padWidth
+                naming: saved.naming,
+                prefixOverride: prefix
             )
         }
 
@@ -797,9 +948,15 @@ final class ImageSortStore {
         let group = StagingGroup(
             name: groupName,
             namePrefix: Self.defaultPrefix(forGroupName: groupName),
+            nameSuffix: nameSuffix,
+            usePrefix: true,
+            useSuffix: useSuffix,
             renamePattern: renamePattern,
             startIndex: startIndex,
-            padWidth: padWidth
+            padWidth: padWidth,
+            findText: findText,
+            replaceText: replaceText,
+            useRegex: useRegex
         )
         groups.append(group)
         activeGroupID = group.id
@@ -1961,6 +2118,13 @@ final class ImageSortStore {
     }
 
     func prepareExecute(scope: RenameScope = .all) {
+        do {
+            try validateRenameRules(scope: scope)
+        } catch {
+            lastMessage = "无法重命名：\(error.localizedDescription)"
+            return
+        }
+
         let plan: [RenamePlanItem]
         var groupLabels: [UUID: String] = [:]
         var resolvedGroupName: String?
@@ -1973,10 +2137,7 @@ final class ImageSortStore {
                 let groupItems = group.itemIDs.compactMap { map[$0] }
                 let built = RenameService.buildPlan(
                     items: groupItems,
-                    pattern: group.renamePattern,
-                    prefix: group.namePrefix,
-                    startIndex: group.startIndex,
-                    padWidth: group.padWidth
+                    rule: group.renameRule
                 )
                 for row in built { groupLabels[row.id] = group.name }
                 full += built
@@ -1984,10 +2145,7 @@ final class ImageSortStore {
             let ungrouped = ungroupedIDs.compactMap { map[$0] }
             let builtUngrouped = RenameService.buildPlan(
                 items: ungrouped,
-                pattern: renamePattern,
-                prefix: namePrefix,
-                startIndex: startIndex,
-                padWidth: padWidth
+                rule: ungroupedRenameRule
             )
             for row in builtUngrouped { groupLabels[row.id] = "未分组" }
             full += builtUngrouped
@@ -2003,10 +2161,7 @@ final class ImageSortStore {
             resolvedGroupName = activeGroup?.name
             plan = RenameService.buildPlan(
                 items: selected,
-                pattern: activeRenamePattern,
-                prefix: activeNamePrefix,
-                startIndex: activeStartIndex,
-                padWidth: activePadWidth
+                rule: activeRenameRule
             )
             for row in plan { groupLabels[row.id] = label }
 
@@ -2024,10 +2179,7 @@ final class ImageSortStore {
             resolvedGroupName = group.name
             plan = RenameService.buildPlan(
                 items: groupItems,
-                pattern: group.renamePattern,
-                prefix: group.namePrefix,
-                startIndex: group.startIndex,
-                padWidth: group.padWidth
+                rule: group.renameRule
             )
             for row in plan { groupLabels[row.id] = group.name }
         }
@@ -2056,6 +2208,24 @@ final class ImageSortStore {
         pendingRenameGroupLabels = groupLabels
         pendingRenameTotalCount = plan.count
         showRenameConfirm = true
+    }
+
+    private func validateRenameRules(scope: RenameScope) throws {
+        switch scope {
+        case .all:
+            for group in groups where !group.itemIDs.isEmpty {
+                try RenameService.validate(rule: group.renameRule)
+            }
+            if !ungroupedIDs.isEmpty {
+                try RenameService.validate(rule: ungroupedRenameRule)
+            }
+        case .selection:
+            try RenameService.validate(rule: activeRenameRule)
+        case .group(let groupID):
+            if let group = groups.first(where: { $0.id == groupID }) {
+                try RenameService.validate(rule: group.renameRule)
+            }
+        }
     }
 
     func cancelPendingRename() {

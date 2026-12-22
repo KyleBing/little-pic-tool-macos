@@ -141,6 +141,7 @@ enum ViewMode: String, CaseIterable, Identifiable {
 enum RenamePattern: String, CaseIterable, Identifiable {
     case sequential
     case padded
+    case original
 
     var id: String { rawValue }
 
@@ -148,8 +149,40 @@ enum RenamePattern: String, CaseIterable, Identifiable {
         switch self {
         case .sequential: return "序号 (1, 2, 3…)"
         case .padded: return "补零序号 (001, 002…)"
+        case .original: return "原文件名"
         }
     }
+
+    var usesNumbering: Bool {
+        self != .original
+    }
+}
+
+/// Batch rename recipe for one pool (ungrouped or a staging group).
+struct RenameRule: Equatable {
+    var pattern: RenamePattern
+    var prefix: String
+    var suffix: String
+    var usePrefix: Bool
+    var useSuffix: Bool
+    var startIndex: Int
+    var padWidth: Int
+    var findText: String
+    var replaceText: String
+    var useRegex: Bool
+
+    static let `default` = RenameRule(
+        pattern: .padded,
+        prefix: "img_",
+        suffix: "",
+        usePrefix: true,
+        useSuffix: false,
+        startIndex: 1,
+        padWidth: 3,
+        findText: "",
+        replaceText: "",
+        useRegex: false
+    )
 }
 
 enum ThumbnailAspect: String, CaseIterable, Identifiable {

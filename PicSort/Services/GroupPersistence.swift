@@ -45,9 +45,69 @@ enum GroupPersistence {
 
     struct NamingSettings: Codable, Equatable {
         var namePrefix: String
+        var nameSuffix: String
+        var usePrefix: Bool
+        var useSuffix: Bool
         var renamePattern: String
         var startIndex: Int
         var padWidth: Int
+        var findText: String
+        var replaceText: String
+        var useRegex: Bool
+
+        init(
+            namePrefix: String,
+            nameSuffix: String = "",
+            usePrefix: Bool = true,
+            useSuffix: Bool = false,
+            renamePattern: String,
+            startIndex: Int,
+            padWidth: Int,
+            findText: String = "",
+            replaceText: String = "",
+            useRegex: Bool = false
+        ) {
+            self.namePrefix = namePrefix
+            self.nameSuffix = nameSuffix
+            self.usePrefix = usePrefix
+            self.useSuffix = useSuffix
+            self.renamePattern = renamePattern
+            self.startIndex = startIndex
+            self.padWidth = padWidth
+            self.findText = findText
+            self.replaceText = replaceText
+            self.useRegex = useRegex
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            namePrefix = try container.decode(String.self, forKey: .namePrefix)
+            nameSuffix = try container.decodeIfPresent(String.self, forKey: .nameSuffix) ?? ""
+            // Older files always applied prefix / suffix.
+            usePrefix = try container.decodeIfPresent(Bool.self, forKey: .usePrefix) ?? true
+            useSuffix = try container.decodeIfPresent(Bool.self, forKey: .useSuffix) ?? true
+            renamePattern = try container.decode(String.self, forKey: .renamePattern)
+            startIndex = try container.decode(Int.self, forKey: .startIndex)
+            padWidth = try container.decode(Int.self, forKey: .padWidth)
+            findText = try container.decodeIfPresent(String.self, forKey: .findText) ?? ""
+            replaceText = try container.decodeIfPresent(String.self, forKey: .replaceText) ?? ""
+            useRegex = try container.decodeIfPresent(Bool.self, forKey: .useRegex) ?? false
+        }
+
+        var renameRule: RenameRule {
+            RenameRule(
+                pattern: RenamePattern(rawValue: renamePattern) ?? .padded,
+                prefix: namePrefix,
+                suffix: nameSuffix,
+                usePrefix: usePrefix,
+                useSuffix: useSuffix,
+                startIndex: startIndex,
+                padWidth: padWidth,
+                findText: findText,
+                replaceText: replaceText,
+                useRegex: useRegex
+            )
+        }
     }
 
     struct SavedGroup: Codable, Equatable {

@@ -53,14 +53,38 @@ struct SettingsView: View {
             }
 
             Section("未分组默认命名") {
-                TextField("前缀", text: $store.namePrefix)
+                TextField("查找", text: $store.findText, prompt: Text(store.useRegex ? "正则表达式" : "要替换的文字"))
+                TextField("替换为", text: $store.replaceText, prompt: Text(store.useRegex ? "$1、$2…" : "可用 {name}"))
+                Toggle("正则表达式", isOn: $store.useRegex)
+                if store.useRegex, let regexError = RenameService.regexError(in: store.findText) {
+                    Text(regexError)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
+                Toggle("添加前缀", isOn: $store.usePrefix)
+                if store.usePrefix {
+                    TextField("前缀", text: $store.namePrefix, prompt: Text(store.useRegex ? "前缀" : "可用 {name}"))
+                }
+                Toggle("添加后缀", isOn: $store.useSuffix)
+                if store.useSuffix {
+                    TextField("后缀", text: $store.nameSuffix, prompt: Text(store.useRegex ? "后缀" : "可用 {name}"))
+                }
                 Picker("样式", selection: $store.renamePattern) {
                     ForEach(RenamePattern.allCases) { pattern in
                         Text(pattern.title).tag(pattern)
                     }
                 }
-                Stepper("补零位数：\(store.padWidth)", value: $store.padWidth, in: 1...8)
-                Stepper("起始序号：\(store.startIndex)", value: $store.startIndex, in: 0...99999)
+                if store.findText.isEmpty, store.renamePattern == .padded {
+                    Stepper("补零位数：\(store.padWidth)", value: $store.padWidth, in: 1...8)
+                }
+                if store.findText.isEmpty, store.renamePattern.usesNumbering {
+                    Stepper("起始序号：\(store.startIndex)", value: $store.startIndex, in: 0...99999)
+                }
+                Text(store.useRegex
+                     ? "正则即时替换原文件名。查找可用 () []；替换为可用 $1、$2、${1}。前缀、后缀可用 {name}。"
+                     : "非正则时，前缀、后缀和「替换为」可用 {name} 表示原文件名。填写查找后按替换结果命名。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 Text("新建暂存组会复制当前未分组命名；每个组可再单独修改。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -74,12 +98,18 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 420, height: 480)
+        .frame(width: 420, height: 620)
         .padding()
-        .onChange(of: store.renamePattern) { _, _ in store.refreshPlannedNames() }
-        .onChange(of: store.namePrefix) { _, _ in store.refreshPlannedNames() }
-        .onChange(of: store.startIndex) { _, _ in store.refreshPlannedNames() }
-        .onChange(of: store.padWidth) { _, _ in store.refreshPlannedNames() }
+        .onChange(of: store.renamePattern) { _, _ in store.noteNamingChanged() }
+        .onChange(of: store.namePrefix) { _, _ in store.noteNamingChanged() }
+        .onChange(of: store.nameSuffix) { _, _ in store.noteNamingChanged() }
+        .onChange(of: store.usePrefix) { _, _ in store.noteNamingChanged() }
+        .onChange(of: store.useSuffix) { _, _ in store.noteNamingChanged() }
+        .onChange(of: store.startIndex) { _, _ in store.noteNamingChanged() }
+        .onChange(of: store.padWidth) { _, _ in store.noteNamingChanged() }
+        .onChange(of: store.findText) { _, _ in store.noteNamingChanged() }
+        .onChange(of: store.replaceText) { _, _ in store.noteNamingChanged() }
+        .onChange(of: store.useRegex) { _, _ in store.noteNamingChanged() }
     }
 
     private var intervalLabel: String {

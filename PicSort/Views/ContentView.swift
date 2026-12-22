@@ -519,6 +519,30 @@ private struct SidebarFormView: View {
         Binding(get: { store.activeNamePrefix }, set: { store.activeNamePrefix = $0 })
     }
 
+    private var activeSuffixBinding: Binding<String> {
+        Binding(get: { store.activeNameSuffix }, set: { store.activeNameSuffix = $0 })
+    }
+
+    private var activeUsePrefixBinding: Binding<Bool> {
+        Binding(get: { store.activeUsePrefix }, set: { store.activeUsePrefix = $0 })
+    }
+
+    private var activeUseSuffixBinding: Binding<Bool> {
+        Binding(get: { store.activeUseSuffix }, set: { store.activeUseSuffix = $0 })
+    }
+
+    private var activeFindBinding: Binding<String> {
+        Binding(get: { store.activeFindText }, set: { store.activeFindText = $0 })
+    }
+
+    private var activeReplaceBinding: Binding<String> {
+        Binding(get: { store.activeReplaceText }, set: { store.activeReplaceText = $0 })
+    }
+
+    private var activeRegexBinding: Binding<Bool> {
+        Binding(get: { store.activeUseRegex }, set: { store.activeUseRegex = $0 })
+    }
+
     private var activePatternBinding: Binding<RenamePattern> {
         Binding(get: { store.activeRenamePattern }, set: { store.activeRenamePattern = $0 })
     }
@@ -534,13 +558,51 @@ private struct SidebarFormView: View {
     @ViewBuilder
     private var sortSidebarSections: some View {
         Section {
-            TextField("前缀", text: activePrefixBinding, prompt: Text("无前缀"))
+            TextField("查找", text: activeFindBinding, prompt: Text(store.activeUseRegex ? "正则表达式" : "要替换的文字"))
+            TextField(
+                "替换为",
+                text: activeReplaceBinding,
+                prompt: Text(store.activeUseRegex ? "$1、$2…" : "可用 {name}")
+            )
+            Toggle("正则表达式", isOn: activeRegexBinding)
+            if let regexError = store.activeRegexError {
+                Text(regexError)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
+            if let preview = store.activeRenamePreview {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("实时预览")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Text(preview.from)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Text("→ \(preview.to)")
+                        .font(.caption.monospaced())
+                        .foregroundStyle(preview.from == preview.to ? Color.secondary : Color.accentColor)
+                        .lineLimit(2)
+                        .truncationMode(.middle)
+                        .textSelection(.enabled)
+                }
+                .help("随查找、替换、前缀、后缀即时更新；列表中也会显示新文件名")
+            }
+            Toggle("添加前缀", isOn: activeUsePrefixBinding)
+            if store.activeUsePrefix {
+                TextField("前缀", text: activePrefixBinding, prompt: Text(store.activeUseRegex ? "前缀" : "可用 {name}"))
+            }
+            Toggle("添加后缀", isOn: activeUseSuffixBinding)
+            if store.activeUseSuffix {
+                TextField("后缀", text: activeSuffixBinding, prompt: Text(store.activeUseRegex ? "后缀" : "可用 {name}"))
+            }
             Picker("样式", selection: activePatternBinding) {
                 ForEach(RenamePattern.allCases) { pattern in
                     Text(pattern.title).tag(pattern)
                 }
             }
-            if store.activeRenamePattern == .padded {
+            if store.activeFindText.isEmpty, store.activeRenamePattern == .padded {
                 Stepper(value: activePadBinding, in: 1...8) {
                     LabeledContent("位数") {
                         Text("\(store.activePadWidth)")
@@ -549,16 +611,31 @@ private struct SidebarFormView: View {
                     }
                 }
             }
-            Stepper(value: activeStartBinding, in: 0...99999) {
-                LabeledContent("起始") {
-                    Text("\(store.activeStartIndex)")
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
+            if store.activeFindText.isEmpty, store.activeRenamePattern.usesNumbering {
+                Stepper(value: activeStartBinding, in: 0...99999) {
+                    LabeledContent("起始") {
+                        Text("\(store.activeStartIndex)")
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
         } header: {
             Text(store.activeGroup.map { "命名 · \($0.name)" } ?? (store.groups.isEmpty ? "命名" : "命名 · 未分组"))
+        } footer: {
+            Text(renameNamingFooter)
+                .font(.caption)
         }
+    }
+
+    private var renameNamingFooter: String {
+        if store.activeUseRegex {
+            return "正则即时改原文件名。查找可用 () [] 等分组和字符类；替换为可用 $1、$2、${1}。前缀、后缀可用 {name}。"
+        }
+        if !store.activeFindText.isEmpty {
+            return "已填写查找时，结果为前缀 + 替换后的原文件名 + 后缀。非正则时「替换为」可用 {name}。"
+        }
+        return "非正则时，前缀、后缀和「替换为」可用 {name} 表示原文件名。样式选「原文件名」时结果为前缀 + 名字 + 后缀。"
     }
 
     @ViewBuilder
