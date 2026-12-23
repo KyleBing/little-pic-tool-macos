@@ -1,6 +1,15 @@
+
+<img src="./PicSort/Resources/Assets.xcassets/AppIcon.appiconset/icon_256x256.png" width="120"/>
+
 # PicSort
 
 macOS 图片排序重命名、格式转换与边缘裁切工具。打开文件夹后可在「排序」「转换」「裁切」三种模式间切换。
+
+
+<img width="2032" height="1082" alt="Screenshot 2026-12-23 at 11 39 13" src="https://github.com/user-attachments/assets/464d1d71-d8eb-4fd2-94dd-146aac3fbfd7" />
+<img width="2032" height="1082" alt="Screenshot 2026-12-23 at 11 39 26" src="https://github.com/user-attachments/assets/4289dca9-2456-4554-94ec-a72c939b6fe9" />
+<img width="2032" height="1082" alt="Screenshot 2026-12-23 at 11 39 47" src="https://github.com/user-attachments/assets/bb7d7292-2db0-4e2f-89d7-879cc3d5f769" />
+
 
 ## 功能
 
